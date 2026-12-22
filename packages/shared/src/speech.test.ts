@@ -2,9 +2,12 @@ import { describe, expect, it } from "vite-plus/test";
 import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, SPEECH_MAX_OPTIONS_BYTES } from "@t3tools/contracts";
 
 import {
+  attachmentUuidFromId,
   chooseSetupSpeechModel,
+  formatVoiceDuration,
   m4aRecordingName,
   type SelectableAudioModel,
+  voiceAttachmentTranscript,
   voiceMessageDuration,
   recommendSpeechModels,
   decodeSpeechPcmRequest,
@@ -252,4 +255,33 @@ it("marks compressed dictation separately from both PCM encodings", () => {
   expect(new DataView(body.buffer).getUint32(0, true)).toBe(0x4000_0000 + metadataBytes);
   expect(body.subarray(4 + metadataBytes)).toEqual(bytes);
   expect(() => decodeSpeechPcmRequest(body)).toThrow();
+});
+
+it("extracts attachment UUIDs, voice transcripts, and formatted durations", () => {
+  const uuid = "12345678-1234-4123-8123-123456789abc";
+  expect(attachmentUuidFromId(`pending-${uuid}-wav`)).toBe(uuid);
+  expect(attachmentUuidFromId(`thread_1-${uuid}-wav`)).toBe(uuid);
+  expect(attachmentUuidFromId("plain-id")).toBeNull();
+
+  expect(
+    voiceAttachmentTranscript({
+      type: "file",
+      name: "recording-1734300000000.wav",
+      mimeType: "audio/wav",
+      sizeBytes: 128_044,
+      transcript: "  Fix the mobile build  ",
+    }),
+  ).toBe("Fix the mobile build");
+  expect(
+    voiceAttachmentTranscript({
+      type: "file",
+      name: "interview.wav",
+      mimeType: "audio/wav",
+      sizeBytes: 128_044,
+      transcript: "Ignored for non-recording audio",
+    }),
+  ).toBeNull();
+
+  expect(formatVoiceDuration(0.4)).toBe("0:01");
+  expect(formatVoiceDuration(65)).toBe("1:05");
 });

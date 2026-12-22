@@ -129,6 +129,7 @@ export function AttachmentFilePreview(props: {
   name: string;
   mimeType: string;
   sizeBytes: number;
+  transcript?: string | undefined;
   file?: Blob | null;
   asset?:
     | { environmentId: EnvironmentId; attachmentId: string }
@@ -488,7 +489,25 @@ export function AttachmentFilePreview(props: {
       }
     />
   ) : kind === "audio" && browserCanPlayAudio(props) ? (
-    <AudioPreview src={url} name={props.name} onError={() => setError(gt`Unable to load audio.`)} />
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex min-h-0 flex-1 items-center justify-center">
+        <AudioPreview
+          src={url}
+          name={props.name}
+          onError={() => setError(gt`Unable to load audio.`)}
+        />
+      </div>
+      {props.transcript?.trim() ? (
+        <div className="border-t border-border/60 bg-muted/20 px-5 py-4">
+          <p className="mb-1.5 text-2xs font-medium uppercase tracking-wide text-muted-foreground">
+            <T>Transcript</T>
+          </p>
+          <p className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground">
+            {props.transcript.trim()}
+          </p>
+        </div>
+      ) : null}
+    </div>
   ) : kind === "video" ? (
     <div className="flex min-h-0 flex-1 items-center justify-center bg-black">
       <video

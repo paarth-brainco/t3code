@@ -88,6 +88,13 @@ export const rawAudioChoiceAtom = Atom.make((get) => {
     : false;
 });
 
+export const rawAudioTranscriptChoiceAtom = Atom.make((get) => {
+  const preferences = get(mobilePreferencesAtom);
+  return AsyncResult.isSuccess(preferences)
+    ? preferences.value.rawAudioTranscriptEnabled !== false
+    : true;
+});
+
 const dictationEnabledAtom = Atom.make((get) => {
   const preferences = get(mobilePreferencesAtom);
   if (!AsyncResult.isSuccess(preferences) || preferences.value.dictationEnabled === false)

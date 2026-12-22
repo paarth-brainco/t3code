@@ -25,9 +25,12 @@ import {
   makeThreadErrorSetter,
 } from "../ChatView.logic";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
+import { webRawAudioTranscripts } from "../../speech/rawAudioTranscriptCoordinator";
 import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
 import {
   AuthOrchestrationOperateScope,
+  ChatAttachmentId,
   type ComposerContextRecord,
   DEFAULT_MODEL,
   type EnvironmentId,
@@ -1777,6 +1780,31 @@ export function useComposerSend(input: ComposerSendInput) {
         failure = startResult;
       } else {
         turnStartSucceeded = true;
+        for (let index = 0; index < composerAttachmentsSnapshot.length; index += 1) {
+          const localAttachment = composerAttachmentsSnapshot[index];
+          const sentAttachment = turnAttachmentsResult.value[index];
+          if (
+            localAttachment?.type === "file" &&
+            sentAttachment?.type === "file" &&
+            voiceMessageDuration(localAttachment) !== null
+          ) {
+            webRawAudioTranscripts.bindSent(
+              localAttachment.id,
+              {
+                environmentId,
+                threadId: threadIdForSend,
+                messageId: messageIdForSend,
+                attachmentId: ChatAttachmentId.make(sentAttachment.id),
+                attachmentIndex: index,
+              },
+              {
+                alreadyHasTranscript: Boolean(
+                  "transcript" in sentAttachment && sentAttachment.transcript,
+                ),
+              },
+            );
+          }
+        }
         if (isSkillReloadCommand(trimmed)) {
           void refreshProviders({
             environmentId,

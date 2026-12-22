@@ -2,7 +2,12 @@ import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkill
 import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
-import { voiceMessageDuration } from "@t3tools/shared/speech";
+import {
+  formatVoiceDuration,
+  voiceAttachmentTranscript,
+  voiceMessageDuration,
+} from "@t3tools/shared/speech";
+import { useIsAnyRawAudioTranscribing } from "../../speech/rawAudioTranscriptCoordinator";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { findRevealRef } from "./markdownFindContext";
@@ -18,6 +23,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
+  userMessageCopyTextWithVoiceTranscripts,
 } from "@t3tools/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
 import { useQuietThreadShellSelector } from "../../state/entities";
@@ -41,6 +47,7 @@ import {
 import ChatMarkdown from "../ChatMarkdown";
 import {
   ArrowRightIcon,
+  AudioLinesIcon,
   CalendarClockIcon,
   ChevronDownIcon,
   DownloadIcon,
@@ -51,6 +58,7 @@ import {
   Redo2Icon,
   PencilIcon,
   LinkIcon,
+  XIcon,
 } from "lucide-react";
 import { Button, InlineButton } from "../ui/button";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
@@ -692,6 +700,14 @@ function UserTimelineRow({
   // Messages from other agents fold to one line so the user's own messages stay easy to find.
   const folded = userMessage.attribution === "agent";
   const [expanded, setExpanded] = useState(false);
+  const [expandedVoiceAudioIds, setExpandedVoiceAudioIds] = useState<ReadonlyArray<string>>([]);
+  const toggleVoiceAudio = (attachmentId: string) => {
+    setExpandedVoiceAudioIds((current) =>
+      current.includes(attachmentId)
+        ? current.filter((id) => id !== attachmentId)
+        : [...current, attachmentId],
+    );
+  };
   const revealFoldRef = findRevealRef(() => setExpanded(true));
   const senderShellTitle = useQuietThreadShellSelector(folded ? senderRef : null, selectShellTitle);
   const senderTitle = senderShellTitle || row.message.linkedSender?.title.trim();
@@ -786,12 +802,16 @@ function UserTimelineRow({
         ? ""
         : reference.label,
     ).trim() === "";
-  const audioOnly =
-    !folded &&
-    userMessage.attribution !== "guest" &&
-    userAudio.length > 0 &&
-    regularImages.length + userVideos.length + otherUserFiles.length + unknownAttachments.length ===
-      0 &&
+  const transcribedVoiceAudio = userAudio.flatMap((file) => {
+    const transcript = voiceAttachmentTranscript(file);
+    return transcript === null ? [] : [{ file, transcript }];
+  });
+  const untranscribedAudio = userAudio.filter((file) => voiceAttachmentTranscript(file) === null);
+  const untranscribedVoiceIds = untranscribedAudio
+    .filter((file) => voiceMessageDuration(file) !== null)
+    .map((file) => file.id);
+  const isTranscribingVoice = useIsAnyRawAudioTranscribing(untranscribedVoiceIds, row.message.id);
+  const audioReferenceTextOnly =
     replaceComposerContextReferences(resolvedContext.text, (reference) =>
       attachmentReferences.some(
         (attached) =>
@@ -801,6 +821,14 @@ function UserTimelineRow({
         ? ""
         : reference.label,
     ).trim() === "";
+  const audioOnly =
+    !folded &&
+    userMessage.attribution !== "guest" &&
+    transcribedVoiceAudio.length === 0 &&
+    untranscribedAudio.length > 0 &&
+    regularImages.length + userVideos.length + otherUserFiles.length + unknownAttachments.length ===
+      0 &&
+    audioReferenceTextOnly;
   // Files sent with words sit above the bubble as cards, as media does; the words keep their names.
   const filesAboveText =
     !folded &&
@@ -810,10 +838,17 @@ function UserTimelineRow({
     otherUserFiles.length > 0;
   const fileCopyMarkdown = (file: ChatFileAttachment) =>
     attachmentReferences.find((reference) => reference.attachmentId === file.id)?.source;
-  const plainText = replaceComposerContextReferences(
-    resolvedContext.text,
-    (reference) => reference.label,
+  const basePlainText = replaceComposerContextReferences(resolvedContext.text, (reference) =>
+    transcribedVoiceAudio.some(({ file }) =>
+      attachmentReferences.some(
+        (attached) =>
+          attached.contextId === reference.contextId && attached.attachmentId === file.id,
+      ),
+    )
+      ? ""
+      : reference.label,
   );
+  const plainText = userMessageCopyTextWithVoiceTranscripts(basePlainText, userAudio);
   const promptLink = promptLinkFor(plainText);
   const foldSummary = folded
     ? composerFileLinksToPlainText(
@@ -835,7 +870,7 @@ function UserTimelineRow({
     : [];
   const copyRecords = mediaOnly ? mediaCopyRecords : resolvedContext.records;
   const contextClipboardFragment =
-    copyRecords.length === 0
+    copyRecords.length === 0 || (transcribedVoiceAudio.length > 0 && audioReferenceTextOnly)
       ? null
       : encodeComposerContextFragment({
           version: 1,
@@ -847,7 +882,10 @@ function UserTimelineRow({
           records: copyRecords,
         });
   const copyText =
-    resolvedContext.text || mediaCopyRecords.map(formatComposerContextReference).join("\n");
+    transcribedVoiceAudio.length > 0 && audioReferenceTextOnly
+      ? plainText
+      : userMessageCopyTextWithVoiceTranscripts(resolvedContext.text, userAudio) ||
+        mediaCopyRecords.map(formatComposerContextReference).join("\n");
   const copySnapshot = async (id: string) => {
     const image = userImages.find((candidate) => candidate.id === id);
     const record = resolvedContext.records
@@ -1125,12 +1163,43 @@ function UserTimelineRow({
       </div>
     </div>
   );
+  const visibleTranscribedVoiceAudio =
+    !fileCardsOnly && (!folded || expanded) ? transcribedVoiceAudio : [];
+  const expandedTranscribedVoiceAudio = visibleTranscribedVoiceAudio.filter(({ file }) =>
+    expandedVoiceAudioIds.includes(file.id),
+  );
+  const collapsedTranscribedVoiceAudio = visibleTranscribedVoiceAudio.filter(
+    ({ file }) => !expandedVoiceAudioIds.includes(file.id),
+  );
+  const voiceAudioChips =
+    collapsedTranscribedVoiceAudio.length > 0 ? (
+      <div className="flex flex-wrap items-center justify-end gap-1" data-thread-find-ignore>
+        {collapsedTranscribedVoiceAudio.map(({ file }) => {
+          const duration = voiceMessageDuration(file);
+          const durationLabel = duration !== null ? formatVoiceDuration(duration) : null;
+          return (
+            <button
+              key={file.id}
+              type="button"
+              aria-expanded={false}
+              aria-label={gt`Play original audio`}
+              onClick={() => toggleVoiceAudio(file.id)}
+              className="focus-visible:ring-ring/70 inline-flex max-w-full cursor-pointer items-center gap-1 rounded-full bg-muted/60 px-2 py-0.5 text-2xs font-medium tabular-nums text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-none"
+            >
+              <AudioLinesIcon aria-hidden="true" className="size-3 shrink-0" />
+              <span>{durationLabel ? gt`Audio · ${{ duration: durationLabel }}` : gt`Audio`}</span>
+            </button>
+          );
+        })}
+      </div>
+    ) : null;
+  const hasFooterTrailing = Boolean(note) || voiceAudioChips !== null;
   const footerActions =
     !folded || expanded ? (
       <div
         className={cn(
           "flex justify-end",
-          note ? "max-w-full shrink-0" : "w-full max-w-[80%] pe-1",
+          hasFooterTrailing ? "max-w-full shrink-0" : "w-full max-w-[80%] pe-1",
           floatActions && "@min-[37rem]:hidden",
           ACTIONS_REVEAL_CLASS_NAME,
         )}
@@ -1232,9 +1301,9 @@ function UserTimelineRow({
               )}
             >
               {!mediaAboveText && mediaBlock}
-              {userAudio.length > 0 ? (
+              {untranscribedAudio.length > 0 ? (
                 <div className={cn("flex max-w-full flex-col gap-1", !audioOnly && "mb-2")}>
-                  {userAudio.map((file) => (
+                  {untranscribedAudio.map((file) => (
                     <InlineAudioPreview
                       key={file.id}
                       name={file.name}
@@ -1352,7 +1421,9 @@ function UserTimelineRow({
                   ))}
                 </div>
               ) : null}
-              {fileCardsOnly || audioOnly ? null : (
+              {fileCardsOnly ||
+              audioOnly ||
+              (transcribedVoiceAudio.length > 0 && audioReferenceTextOnly) ? null : (
                 <div onCopyCapture={onBodyCopyCapture}>
                   <CollapsibleUserMessageBody
                     text={body.text}
@@ -1364,6 +1435,25 @@ function UserTimelineRow({
                   />
                 </div>
               )}
+              {!fileCardsOnly && transcribedVoiceAudio.length > 0 ? (
+                <div
+                  className={cn(
+                    "flex flex-col gap-2",
+                    !audioReferenceTextOnly && "mt-2.5 border-t border-border/50 pt-2.5",
+                  )}
+                  data-voice-transcript-block=""
+                >
+                  {transcribedVoiceAudio.map(({ file, transcript }) => (
+                    <p
+                      key={file.id}
+                      className="whitespace-pre-wrap break-words text-sm leading-relaxed"
+                      dir={markdownProseDirection(transcript)}
+                    >
+                      {transcript}
+                    </p>
+                  ))}
+                </div>
+              ) : null}
             </div>
           </div>
         ) : null}
@@ -1378,10 +1468,33 @@ function UserTimelineRow({
           </div>
         ) : null}
       </div>
+      {expandedTranscribedVoiceAudio.length > 0 ? (
+        <div
+          className="flex w-full max-w-[80%] flex-col items-end gap-1.5"
+          data-thread-find-ignore
+          data-voice-audio-tray=""
+        >
+          {expandedTranscribedVoiceAudio.map(({ file }) => (
+            <ExpandedVoiceAudioBar
+              key={file.id}
+              file={file}
+              environmentId={ctx.activeThreadEnvironmentId}
+              onOpen={file.downloadable === false ? undefined : () => ctx.onFileOpen(file)}
+              onClose={() => toggleVoiceAudio(file.id)}
+            />
+          ))}
+        </div>
+      ) : null}
+      {isTranscribingVoice ? (
+        <p className="me-1 text-2xs text-muted-foreground/80" data-voice-transcribing="">
+          <T>Transcribing…</T>
+        </p>
+      ) : null}
       <UserMessageProjectedStatus row={row} />
-      {note ? (
-        <div className="flex w-full max-w-[80%] min-w-0 flex-wrap-reverse items-center justify-end gap-x-2 pe-1">
+      {hasFooterTrailing ? (
+        <div className="flex w-full max-w-[80%] min-w-0 flex-wrap-reverse items-center justify-end gap-x-2 gap-y-1 pe-1">
           {footerActions}
+          {voiceAudioChips}
           {note}
         </div>
       ) : (
@@ -1393,6 +1506,55 @@ function UserTimelineRow({
 
 const ACTIONS_REVEAL_CLASS_NAME =
   "items-center text-xs tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover:opacity-100";
+
+function ExpandedVoiceAudioBar({
+  file,
+  environmentId,
+  onOpen,
+  onClose,
+}: {
+  readonly file: ChatFileAttachment;
+  readonly environmentId: EnvironmentId;
+  readonly onOpen: (() => void) | undefined;
+  readonly onClose: () => void;
+}) {
+  const gt = useGT();
+  const duration = voiceMessageDuration(file);
+
+  return (
+    <div
+      className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border/70 bg-card/95 py-1 ps-1 pe-1.5 text-foreground shadow-2xs"
+      data-voice-audio-player=""
+    >
+      <InlineAudioPreview
+        name={file.name}
+        voiceDuration={duration}
+        variant="chip"
+        environmentId={environmentId}
+        resource={
+          file.downloadable === false
+            ? undefined
+            : {
+                _tag: "attachment",
+                attachmentId: file.id,
+                fileName: file.name,
+                mimeType: file.mimeType,
+                disposition: "inline",
+              }
+        }
+        onOpen={onOpen}
+      />
+      <button
+        type="button"
+        aria-label={gt`Hide original audio`}
+        onClick={onClose}
+        className="focus-visible:ring-ring/70 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-none"
+      >
+        <XIcon aria-hidden="true" className="size-3.5" />
+      </button>
+    </div>
+  );
+}
 
 function UserMessageIntentMarker({
   intent,

@@ -1,6 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
-import { View } from "react-native";
+import { ScrollView, Text, View } from "react-native";
 
 import { EmptyState } from "../../components/ui/EmptyState";
 import { useContentTopInset } from "../../components/ui/useBarInset";
@@ -37,6 +37,7 @@ export function AttachmentDocumentBody(props: {
   readonly name: string;
   readonly environmentId: EnvironmentId | null;
   readonly htmlRender: boolean;
+  readonly transcript?: string | undefined;
   readonly nativeViewer: "pending" | "open" | "unavailable" | null;
   readonly nativeError: string | null;
   readonly onOpenNative: () => void;
@@ -93,7 +94,30 @@ export function AttachmentDocumentBody(props: {
   if (document.kind === "epub")
     return <EpubFilePreview key={document.uri} uri={document.uri} name={props.name} />;
   if (document.kind === "audio") {
-    return <AudioFilePreview key={document.revision} uri={document.uri} onRetry={document.retry} />;
+    const transcript = props.transcript?.trim();
+    if (!transcript) {
+      return (
+        <AudioFilePreview key={document.revision} uri={document.uri} onRetry={document.retry} />
+      );
+    }
+    return (
+      <View className="flex-1">
+        <View className="flex-1">
+          <AudioFilePreview key={document.revision} uri={document.uri} onRetry={document.retry} />
+        </View>
+        <ScrollView
+          className="max-h-56 border-t border-border bg-surface-muted px-4 py-3"
+          contentContainerClassName="gap-1.5"
+        >
+          <Text className="font-t3-medium text-2xs uppercase tracking-wide text-foreground-secondary">
+            {gt`Transcript`}
+          </Text>
+          <Text selectable className="font-t3 text-sm leading-5 text-foreground">
+            {transcript}
+          </Text>
+        </ScrollView>
+      </View>
+    );
   }
   if (document.kind === "html") {
     return props.htmlRender ? (

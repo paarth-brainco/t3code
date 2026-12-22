@@ -4,7 +4,9 @@ Dictate into the composer, citation comments, diff/file annotations, PR comments
 
 ## Send a recording
 
-Turn on **Settings → Voice → Raw audio** on this device to record a message for a model that accepts audio. Press **Send** while recording to stop and send in one step. To review the recording first, press **Stop**. You can remove it or keep typing. When you send, your text and recording go together in one message. The recording skips transcription and transcript cleanup. Once sent, it stays in the thread for playback.
+Turn on **Settings → Voice → Raw audio** on this device to record a message for a model that accepts audio. Press **Send** while recording to stop and send in one step. To review the recording first, press **Stop**. You can remove it or keep typing. When you send, your text and recording go together in one message, and the raw audio is sent directly to the model.
+
+When **Raw audio** is enabled, **Transcribe raw audio** appears underneath it (on by default). With it enabled, T3 Code transcribes recordings in the background using your configured transcription settings without delaying send. Once ready, the chat message shows the spoken transcript with an audio pill to expand and play back the original recording, and the transcript is used for thread titles, branch names, and thread search while the model still receives the raw audio. Turn **Transcribe raw audio** off if you want recordings to skip transcription completely.
 
 Dictation is the default. It still applies to other editors and models that don’t advertise audio support. You can also attach an existing `.wav` or `.m4a` file.
 

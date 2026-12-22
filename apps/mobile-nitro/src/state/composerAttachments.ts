@@ -60,12 +60,15 @@ import {
   serverEnvironment,
   sessionHasScope,
 } from "./server.ts";
+import { startNitroRawAudioTranscript } from "../features/voice/rawAudioTranscript.ts";
+import { nitroRawAudioTranscripts } from "../features/voice/rawAudioTranscriptCoordinator.ts";
 
 /** A picked photo, video or file waiting in a composer, copied into the app's cache. */
 export type DraftAttachment = PickedAttachment & {
   readonly id: string;
   readonly kind: "image" | "video" | "file";
   readonly source?: PastedTextAttachmentSource;
+  readonly transcript?: string;
 };
 
 type Draft = {
@@ -182,6 +185,7 @@ function attachmentReference(
         ...fields,
         mimeType: attachment.mimeType,
         ...(attachment.source ? { source: attachment.source } : {}),
+        ...(attachment.transcript ? { transcript: attachment.transcript } : {}),
       };
 }
 
@@ -382,6 +386,7 @@ export function readDraftAttachments(key: string): ReadonlyArray<DraftAttachment
 }
 
 export function removeDraftAttachment(key: string, environmentId: EnvironmentId, id: string): void {
+  nitroRawAudioTranscripts.cancel(id);
   const attachments = readDraftAttachments(key);
   setDraft(
     key,
@@ -391,9 +396,29 @@ export function removeDraftAttachment(key: string, environmentId: EnvironmentId,
   discardAttachmentFiles(attachments.filter((attachment) => attachment.id === id));
 }
 
+export function setDraftAttachmentTranscript(attachmentId: string, transcript: string): void {
+  const trimmed = transcript.trim();
+  if (trimmed.length === 0) return;
+  const drafts = appAtomRegistry.get(draftsAtom);
+  for (const [key, draft] of Object.entries(drafts)) {
+    const existing = draft.attachments.find((attachment) => attachment.id === attachmentId);
+    if (!existing) continue;
+    if (existing.transcript === trimmed) return;
+    setDraft(
+      key,
+      draft.environmentId,
+      draft.attachments.map((attachment) =>
+        attachment.id === attachmentId ? { ...attachment, transcript: trimmed } : attachment,
+      ),
+    );
+    return;
+  }
+}
+
 export function clearDraftAttachments(key: string, environmentId: EnvironmentId): void {
   appAtomRegistry.set(pendingImportsAtom(key), []);
   const attachments = readDraftAttachments(key);
+  for (const attachment of attachments) nitroRawAudioTranscripts.cancel(attachment.id);
   setDraft(key, environmentId, EMPTY);
   discardAttachmentFiles(attachments);
 }
@@ -612,6 +637,11 @@ export async function addVoiceRecording(input: {
     });
   }
   setDraft(input.key, input.environmentId, [...existing, attachment]);
+  startNitroRawAudioTranscript({
+    localAttachmentId: attachment.id,
+    cachePath: attachment.path,
+    onDraftTranscript: (transcript) => setDraftAttachmentTranscript(attachment.id, transcript),
+  });
 }
 
 async function copyM4aRecording(

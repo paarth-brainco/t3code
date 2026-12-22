@@ -26,6 +26,7 @@ const CLEANUP_KEY = "t3code:voice-cleanup-grant:v1";
 const sameGrant = Schema.toEquivalence(Schema.NullOr(Grant));
 const RAW_AUDIO_KEY = "t3code:voice-raw-audio:v1";
 const RawAudioChoice = Schema.NullOr(Schema.Boolean);
+const RAW_AUDIO_TRANSCRIPT_KEY = "t3code:voice-raw-audio-transcript:v1";
 
 /** Unset and false both dictate. Only unset still needs the first-use hint. */
 export function useRawAudioChoice() {
@@ -33,6 +34,12 @@ export function useRawAudioChoice() {
 }
 export function readRawAudioChoice() {
   return readLocalStorageValue(RAW_AUDIO_KEY, null, RawAudioChoice);
+}
+export function useRawAudioTranscriptChoice() {
+  return useLocalStorage(RAW_AUDIO_TRANSCRIPT_KEY, true, Schema.Boolean);
+}
+export function readRawAudioTranscriptChoice() {
+  return readLocalStorageValue(RAW_AUDIO_TRANSCRIPT_KEY, true, Schema.Boolean);
 }
 const CleanupGrant = Schema.NullOr(Schema.String);
 const decodeChoice = Schema.decodeSync(Schema.fromJsonString(AudioChoice));

@@ -19,7 +19,7 @@ import {
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { imageMimeType } from "@t3tools/shared/image";
 import { isFileQuoteReviewComment } from "@t3tools/shared/reviewCommentFormat";
-import { voiceMessageDuration } from "@t3tools/shared/speech";
+import { voiceAttachmentTranscripts, voiceMessageDuration } from "@t3tools/shared/speech";
 import { videoMimeType } from "@t3tools/shared/video";
 import { msg } from "gt-i18n";
 
@@ -197,6 +197,23 @@ export function resolveUserMessagePresentation(message: {
 type GroupableUserMessage = Parameters<typeof resolveUserMessagePresentation>[0] & {
   readonly inputIntent?: OrchestrationV2UserMessageInputIntent;
 };
+
+/** Combines a user message's typed text with any voice recording display transcripts for copying. */
+export function userMessageCopyTextWithVoiceTranscripts(
+  text: string,
+  attachments: ReadonlyArray<{
+    readonly type?: string | undefined;
+    readonly name: string;
+    readonly mimeType?: string | undefined;
+    readonly sizeBytes: number;
+    readonly transcript?: string | undefined;
+  }>,
+): string {
+  const transcripts = voiceAttachmentTranscripts(attachments);
+  if (transcripts.length === 0) return text;
+  const trimmed = text.trim();
+  return [trimmed, ...transcripts].filter(Boolean).join("\n\n");
+}
 
 export function resolveUserMessageGrouping(
   message: GroupableUserMessage | undefined,

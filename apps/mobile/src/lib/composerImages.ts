@@ -63,6 +63,7 @@ export interface DraftComposerFileAttachment {
   readonly sizeBytes: number;
   readonly fileUri: string;
   readonly source?: PastedTextAttachmentSource;
+  readonly transcript?: string;
   readonly uploadedAttachmentId?: string;
   readonly uploadEnvironmentId?: EnvironmentId;
 }

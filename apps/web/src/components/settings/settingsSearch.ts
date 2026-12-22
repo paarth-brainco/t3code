@@ -795,6 +795,16 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "voice-raw-audio-transcript",
+    title: msg("Transcribe raw audio"),
+    to: "/settings/voice",
+    searchTerms: [
+      msg(
+        "Transcribe recordings in the background for chat display, search, and thread titles. Raw audio is still sent to the model.",
+      ),
+    ],
+  },
+  {
     id: "speech-models",
     title: msg("Transcription models"),
     to: "/settings/voice",

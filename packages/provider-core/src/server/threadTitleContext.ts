@@ -6,7 +6,7 @@ import {
 } from "@t3tools/contracts";
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
-import { voiceMessageDuration } from "@t3tools/shared/speech";
+import { voiceAttachmentTranscript, voiceMessageDuration } from "@t3tools/shared/speech";
 
 export type ThreadTitleMessage = {
   readonly role: "user" | "assistant" | "system" | "reasoning";
@@ -60,12 +60,20 @@ export function formatThreadTitleContext(messages: ReadonlyArray<ThreadTitleMess
     const cached = formatted.get(section.index);
     if (cached !== undefined) return cached;
     const text = assistantCitationsToPlainText(section.message.text).trim();
-    const names = section.message.attachments
-      ?.map((attachment) =>
-        voiceMessageDuration(attachment) === null ? attachment.name : VOICE_MESSAGE,
-      )
-      .join(", ");
-    const contents = [text, ...(names ? [`[Attachments: ${names}]`] : [])]
+    const transcripts: string[] = [];
+    const attachmentNames: string[] = [];
+    for (const attachment of section.message.attachments ?? []) {
+      const transcript = voiceAttachmentTranscript(attachment);
+      if (transcript !== null) {
+        transcripts.push(transcript);
+      } else {
+        attachmentNames.push(
+          voiceMessageDuration(attachment) === null ? attachment.name : VOICE_MESSAGE,
+        );
+      }
+    }
+    const names = attachmentNames.join(", ");
+    const contents = [text, ...transcripts, ...(names ? [`[Attachments: ${names}]`] : [])]
       .filter(Boolean)
       .join("\n");
     formatted.set(section.index, contents);

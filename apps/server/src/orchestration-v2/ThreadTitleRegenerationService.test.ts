@@ -1,6 +1,7 @@
 import { assert, describe, it, vi } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  ChatAttachmentId,
   CommandId,
   type ChatAttachment,
   EventId,
@@ -13,6 +14,7 @@ import {
   TextGenerationError,
   ThreadId,
 } from "@t3tools/contracts";
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -27,6 +29,7 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
+import * as ThreadSearch from "./ThreadSearch.ts";
 import * as ThreadTitleRegeneration from "./ThreadTitleRegenerationService.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { placeholderThreadTitle } from "./placeholderThreadTitle.ts";
@@ -642,5 +645,93 @@ describe("ThreadTitleRegenerationService", () => {
         assert.isNotOk(projection.thread.titleRegeneration);
       }).pipe(Effect.provide(harness.layer));
     }),
+  );
+
+  it.effect(
+    "attaches a background voice transcript by UUID, updates the user turn item, indexes search, and retitles a voice-only thread",
+    () =>
+      Effect.gen(function* () {
+        const harness = makeHarness({
+          generateTitle: () => Effect.succeed({ title: "Heartbeat backoff" }),
+        });
+        yield* Effect.gen(function* () {
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const search = yield* ThreadSearch.ThreadSearch;
+          const service = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+          const threadId = yield* createThread({
+            command: "command:voice-transcript:create",
+            thread: "thread:voice-transcript",
+          });
+          const uuid = "12345678-1234-4123-8123-123456789abc";
+          yield* dispatchUserMessage({
+            command: "command:voice-transcript:message",
+            threadId,
+            text: ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+            attachments: [
+              {
+                type: "file",
+                id: `thread_voice-${uuid}-wav`,
+                name: "recording-1734300000000.wav",
+                mimeType: "audio/wav",
+                sizeBytes: 128_044,
+              },
+            ],
+          });
+          const messageId = MessageId.make("command:voice-transcript:message:message");
+          yield* threads.dispatch({
+            type: "message.attachment.transcript.set",
+            commandId: CommandId.make("command:voice-transcript:set"),
+            threadId,
+            messageId,
+            // Real sends claim `pending-<uuidA>` into `<thread>-<uuidB>` with a fresh UUID,
+            // so `attachmentIndex` disambiguates the claimed voice attachment on the message.
+            attachmentId: ChatAttachmentId.make("pending-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa-wav"),
+            attachmentIndex: 0,
+            transcript: "Refactor websocket heartbeat backoff",
+          });
+
+          const projection = yield* threads.getThreadProjection(threadId);
+          const storedMessage = projection.messages.find((m) => m.id === messageId);
+          const storedAttachment = storedMessage?.attachments[0];
+          assert.equal(
+            storedAttachment?.type === "file" && "transcript" in storedAttachment
+              ? storedAttachment.transcript
+              : undefined,
+            "Refactor websocket heartbeat backoff",
+          );
+          const userItem = projection.turnItems.find(
+            (item) => item.type === "user_message" && item.messageId === messageId,
+          );
+          const itemAttachment =
+            userItem?.type === "user_message" ? userItem.attachments[0] : undefined;
+          assert.equal(
+            itemAttachment?.type === "file" && "transcript" in itemAttachment
+              ? itemAttachment.transcript
+              : undefined,
+            "Refactor websocket heartbeat backoff",
+          );
+          assert.isOk(projection.thread.titleRegeneration);
+
+          const searchHits = yield* search.searchThreads({
+            query: "heartbeat",
+            limit: 10,
+          });
+          assert.deepEqual(
+            searchHits.matches.map((hit) => hit.threadId),
+            [threadId],
+          );
+
+          yield* service.execute({
+            threadId,
+            requestId: projection.thread.titleRegeneration!.requestId,
+            kind: { type: "initial", messageId },
+          });
+          assert.equal(harness.generateThreadTitle.mock.calls.length, 1);
+          assert.include(
+            harness.generateThreadTitle.mock.calls[0]?.[0]?.message ?? "",
+            "Refactor websocket heartbeat backoff",
+          );
+        }).pipe(Effect.provide(Layer.provideMerge(ThreadSearch.layer, harness.layer)));
+      }),
   );
 });

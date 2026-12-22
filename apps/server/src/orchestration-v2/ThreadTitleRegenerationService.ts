@@ -1,6 +1,7 @@
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
+import { voiceAttachmentTranscripts } from "@t3tools/shared/speech";
 import {
   CommandId,
   type ChatAttachment,
@@ -184,7 +185,12 @@ const make = Effect.gen(function* () {
           message === undefined
             ? { message: "", attachments: [] }
             : {
-                message: isAttachmentOnlyBootstrapPrompt(message.text) ? "" : message.text,
+                message: [
+                  isAttachmentOnlyBootstrapPrompt(message.text) ? "" : message.text.trim(),
+                  ...voiceAttachmentTranscripts(message.attachments),
+                ]
+                  .filter(Boolean)
+                  .join("\n"),
                 attachments: message.attachments,
               };
       } else {

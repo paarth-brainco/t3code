@@ -34,6 +34,8 @@ export function isProviderSendTurnSupportedImageMimeType(mimeType: string): bool
 const PROVIDER_SEND_TURN_MAX_IMAGE_DATA_URL_CHARS = 14_000_000;
 const CHAT_ATTACHMENT_ID_MAX_CHARS = 128;
 
+export const CHAT_ATTACHMENT_TRANSCRIPT_MAX_CHARS = 32_000;
+
 export const ChatAttachmentId = TrimmedNonEmptyString.check(
   Schema.isMaxLength(CHAT_ATTACHMENT_ID_MAX_CHARS),
   Schema.isPattern(/^[a-z0-9_-]+$/i),
@@ -179,9 +181,13 @@ export const AgentChatFileAttachment = Schema.Struct(
   chatFileAttachmentFields(PROVIDER_SEND_TURN_MAX_FILE_BYTES),
 );
 
-const directFileAttachmentFields = chatFileAttachmentFields(
-  PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
-);
+const directFileAttachmentFields = {
+  ...chatFileAttachmentFields(PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES),
+  /** Display transcript for a voice recording; never injected into audio-capable model prompts. */
+  transcript: Schema.optionalKey(
+    TrimmedNonEmptyString.check(Schema.isMaxLength(CHAT_ATTACHMENT_TRANSCRIPT_MAX_CHARS)),
+  ),
+};
 // Older clients and servers refuse a `sizeBytes` past the usual cap and fail the whole thread, so
 // a larger file is written with `sizeBytes` held at that cap and its real size in `fullSizeBytes`.
 export const ChatFileAttachment = Schema.Struct({

@@ -136,7 +136,7 @@ import {
   DEFERRED_COMMAND_MESSAGE_CONDITION,
   JAVASCRIPT_TRIM_WHITESPACE,
 } from "./deferredCommandMessage.ts";
-import { cjkSearchPairs, readableSearchText } from "./messageSearchIndex.ts";
+import { cjkSearchPairs, readableMessageSearchText } from "./messageSearchIndex.ts";
 import { PULL_REQUEST_WATCH_CANDIDATE_CONDITION } from "./pullRequestWatch.ts";
 import {
   OPEN_REMOTE_DELEGATED_TASK,
@@ -3817,7 +3817,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               const payload = encoded === undefined ? payloadJson : insertedPayload;
               const searchText = event.payload.streaming
                 ? null
-                : readableSearchText(event.payload.text);
+                : readableMessageSearchText(event.payload.text, event.payload.attachments);
               const insert = sql`
               INSERT INTO orchestration_v2_projection_messages (
                 message_id,

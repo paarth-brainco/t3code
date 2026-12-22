@@ -1,5 +1,7 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { trimMessageText } from "@t3tools/shared/model";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
+import { mobileRawAudioTranscripts } from "../features/voice-input/rawAudioTranscriptCoordinator";
 import { changeRequestTermKind } from "../lib/changeRequestTerm";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Dialog from "../components/ui/Dialog";
@@ -18,6 +20,7 @@ import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import {
   AuthOrchestrationOperateScope,
+  ChatAttachmentId,
   CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_RUNTIME_MODE,
@@ -1073,6 +1076,27 @@ export function createThreadOutboxDelivery(): {
     if (failure?.action === "restore") {
       return yield* restoreQueuedMessage(persistedMessage, failure.message);
     }
+    for (let index = 0; index < queuedMessage.attachments.length; index += 1) {
+      const localAttachment = queuedMessage.attachments[index];
+      const sentAttachment = prepared.attachments[index];
+      if (
+        localAttachment?.type === "file" &&
+        sentAttachment?.type === "file" &&
+        voiceMessageDuration(localAttachment) !== null
+      ) {
+        mobileRawAudioTranscripts.bindSent(
+          localAttachment.id,
+          {
+            environmentId: queuedMessage.environmentId,
+            threadId: queuedMessage.threadId,
+            messageId: queuedMessage.messageId,
+            attachmentId: ChatAttachmentId.make(sentAttachment.id),
+            attachmentIndex: index,
+          },
+          { alreadyHasTranscript: Boolean(sentAttachment.transcript) },
+        );
+      }
+    }
     acknowledgedExistingThreadMessageIds.add(persistedMessage.messageId);
     const outcome = yield* completeQueuedMessageDelivery(
       persistedMessage,
@@ -1266,6 +1290,27 @@ export function createThreadOutboxDelivery(): {
     }
     if (failure?.action === "restore") {
       return yield* restoreQueuedMessage(persistedMessage, failure.message);
+    }
+    for (let index = 0; index < queuedMessage.attachments.length; index += 1) {
+      const localAttachment = queuedMessage.attachments[index];
+      const sentAttachment = prepared.attachments[index];
+      if (
+        localAttachment?.type === "file" &&
+        sentAttachment?.type === "file" &&
+        voiceMessageDuration(localAttachment) !== null
+      ) {
+        mobileRawAudioTranscripts.bindSent(
+          localAttachment.id,
+          {
+            environmentId: queuedMessage.environmentId,
+            threadId: queuedMessage.threadId,
+            messageId: queuedMessage.messageId,
+            attachmentId: ChatAttachmentId.make(sentAttachment.id),
+            attachmentIndex: index,
+          },
+          { alreadyHasTranscript: Boolean(sentAttachment.transcript) },
+        );
+      }
     }
     recordPendingThreadCreationOutcome({ kind: "delivered", message: persistedMessage });
     const outcome = yield* completeQueuedMessageDelivery(

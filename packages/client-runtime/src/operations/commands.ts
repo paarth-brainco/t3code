@@ -1401,6 +1401,26 @@ export const editQueuedRun = Effect.fn("EnvironmentCommands.editQueuedRun")(func
   });
 });
 
+export type SetMessageAttachmentTranscriptInput = Omit<
+  Extract<OrchestrationV2Command, { type: "message.attachment.transcript.set" }>,
+  "type" | "commandId"
+> &
+  CommandMetadata;
+
+export const setMessageAttachmentTranscript = Effect.fn(
+  "EnvironmentCommands.setMessageAttachmentTranscript",
+)(function* (input: SetMessageAttachmentTranscriptInput) {
+  return yield* dispatch({
+    type: "message.attachment.transcript.set",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    messageId: input.messageId,
+    attachmentId: input.attachmentId,
+    ...(input.attachmentIndex !== undefined ? { attachmentIndex: input.attachmentIndex } : {}),
+    transcript: input.transcript,
+  });
+});
+
 export type LinkThreadPullRequestInput = Omit<
   Extract<OrchestrationV2Command, { type: "thread.pull-request.link" }>,
   "type" | "commandId"

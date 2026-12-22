@@ -50,6 +50,11 @@ export {
 } from "./destination.ts";
 export { openSpeechStream } from "./stream.ts";
 export {
+  RawAudioTranscriptCoordinator,
+  type SentVoiceAttachmentTarget,
+  type StartRawAudioTranscriptInput,
+} from "./rawAudioTranscript.ts";
+export {
   VoiceTranscriptionError,
   throwIfVoiceTranscriptionAborted,
   type PreparedVoiceTranscription,

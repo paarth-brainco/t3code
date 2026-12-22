@@ -314,6 +314,52 @@ export function voiceMessageDuration(file: {
   return (file.sizeBytes - 44) / 32_000;
 }
 
+const ATTACHMENT_ID_UUID_RE =
+  /^[a-z0-9_]+(?:-[a-z0-9_]+)*-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:-[a-z0-9]{1,10})?$/i;
+
+/** Extracts the stable UUID shared across a pending upload id and its claimed thread id. */
+export function attachmentUuidFromId(attachmentId: string): string | null {
+  return ATTACHMENT_ID_UUID_RE.exec(attachmentId.trim())?.[1]?.toLowerCase() ?? null;
+}
+
+/** Returns the display transcript for a voice recording attachment, or null if absent. */
+export function voiceAttachmentTranscript(file: {
+  readonly type?: string | undefined;
+  readonly name: string;
+  readonly mimeType?: string | undefined;
+  readonly sizeBytes: number;
+  readonly transcript?: string | undefined;
+}): string | null {
+  if (file.type !== undefined && file.type !== "file") return null;
+  if (voiceMessageDuration(file) === null) return null;
+  const trimmed = file.transcript?.trim();
+  return trimmed && trimmed.length > 0 ? trimmed : null;
+}
+
+/** Collects non-empty display transcripts from voice attachments in order. */
+export function voiceAttachmentTranscripts(
+  attachments: ReadonlyArray<{
+    readonly type?: string | undefined;
+    readonly name: string;
+    readonly mimeType?: string | undefined;
+    readonly sizeBytes: number;
+    readonly transcript?: string | undefined;
+  }>,
+): ReadonlyArray<string> {
+  const transcripts: string[] = [];
+  for (const attachment of attachments) {
+    const transcript = voiceAttachmentTranscript(attachment);
+    if (transcript !== null) transcripts.push(transcript);
+  }
+  return transcripts;
+}
+
+/** Formats a voice recording duration in m:ss. */
+export function formatVoiceDuration(seconds: number): string {
+  const value = Number.isFinite(seconds) && seconds > 0 ? Math.max(1, Math.round(seconds)) : 0;
+  return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, "0")}`;
+}
+
 /** 16 kHz mono PCM: Float32 bytes, or the 16-bit samples a phone records. */
 export type SpeechPcm = Uint8Array | { readonly s16le: Uint8Array };
 

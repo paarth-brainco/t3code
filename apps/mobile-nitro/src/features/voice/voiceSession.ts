@@ -164,6 +164,14 @@ const rawAudioEnabledAtom = Atom.make((get) => {
   return preferences.dictationEnabled && preferences.rawAudioEnabled === true;
 });
 
+export function resolveNitroBackgroundVoiceTranscriber(): VoiceTranscriber | null {
+  const preferences = readPreferences();
+  if (!preferences.dictationEnabled || !preferences.rawAudioTranscriptEnabled) return null;
+  const route = appAtomRegistry.get(voiceRouteAtom);
+  if (route !== null) return route.transcriber;
+  return isLocalAppleSpeechAvailable() ? appleTranscriber : null;
+}
+
 function canStartVoice(rawAudio: boolean): boolean {
   return appAtomRegistry.get(rawAudio ? rawAudioEnabledAtom : dictationEnabledAtom);
 }

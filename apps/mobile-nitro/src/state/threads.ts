@@ -23,8 +23,11 @@ import {
 } from "@t3tools/client-runtime/state/threads";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
+import { nitroRawAudioTranscripts } from "../features/voice/rawAudioTranscriptCoordinator.ts";
 import {
   type ChatAttachment,
+  ChatAttachmentId,
   type EnvironmentId,
   MessageId,
   type ModelSelection,
@@ -367,6 +370,8 @@ export function sendMessage(
     readonly text: string;
     /** Uploaded attachment references, in composer order. */
     readonly attachments?: ReadonlyArray<ChatAttachment>;
+    /** Local draft attachment IDs aligned with `attachments`, used to bind background voice transcripts. */
+    readonly localAttachmentIds?: ReadonlyArray<string>;
     /** Records the text's context chips name, such as review comments. */
     readonly context?: OrchestrationMessageContext;
     /** The send-mode menu's pick while a turn runs; else the follow-up setting. */
@@ -422,13 +427,14 @@ export function sendMessage(
         },
       })
     : null;
+  const messageId = MessageId.make(randomUUID());
   const send = () =>
     runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
       environmentId: input.environmentId,
       input: {
         threadId: input.threadId,
         message: {
-          messageId: MessageId.make(randomUUID()),
+          messageId,
           role: "user",
           text: restoreAttachmentOnlyBootstrapPrompt(
             input.text,
@@ -450,10 +456,39 @@ export function sendMessage(
       ? send()
       : compaction.then((result) => (result._tag === "Success" ? send() : result))
   ).then((result) => {
-    if (result._tag === "Success" && pick !== undefined) {
-      updateComposerSettings(input, ({ modelSelection: current, ...rest }) =>
-        current === pick ? rest : { ...rest, ...(current ? { modelSelection: current } : {}) },
-      );
+    if (result._tag === "Success") {
+      if (input.localAttachmentIds && input.attachments) {
+        for (let index = 0; index < input.localAttachmentIds.length; index += 1) {
+          const localId = input.localAttachmentIds[index];
+          const sentAttachment = input.attachments[index];
+          if (
+            localId !== undefined &&
+            sentAttachment?.type === "file" &&
+            voiceMessageDuration(sentAttachment) !== null
+          ) {
+            nitroRawAudioTranscripts.bindSent(
+              localId,
+              {
+                environmentId: input.environmentId,
+                threadId: input.threadId,
+                messageId,
+                attachmentId: ChatAttachmentId.make(sentAttachment.id),
+                attachmentIndex: index,
+              },
+              {
+                alreadyHasTranscript: Boolean(
+                  "transcript" in sentAttachment && sentAttachment.transcript,
+                ),
+              },
+            );
+          }
+        }
+      }
+      if (pick !== undefined) {
+        updateComposerSettings(input, ({ modelSelection: current, ...rest }) =>
+          current === pick ? rest : { ...rest, ...(current ? { modelSelection: current } : {}) },
+        );
+      }
     }
     return result;
   });

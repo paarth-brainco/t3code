@@ -381,6 +381,7 @@ export const PersistedComposerFileAttachment = Schema.Struct({
   attachmentId: Schema.String,
   environmentId: EnvironmentId,
   source: Schema.optional(PastedTextAttachmentSource),
+  transcript: Schema.optionalKey(Schema.String),
 });
 export type PersistedComposerFileAttachment = typeof PersistedComposerFileAttachment.Type;
 
@@ -393,6 +394,7 @@ export const PersistedComposerDraftFileAttachment = Schema.Struct({
   attachmentId: Schema.optionalKey(Schema.String),
   environmentId: Schema.optionalKey(EnvironmentId),
   source: Schema.optional(PastedTextAttachmentSource),
+  transcript: Schema.optionalKey(Schema.String),
 });
 export type PersistedComposerDraftFileAttachment = typeof PersistedComposerDraftFileAttachment.Type;
 const isPersistedComposerDraftFileAttachment = Schema.is(PersistedComposerDraftFileAttachment);
@@ -803,6 +805,7 @@ interface ComposerDraftStoreState {
     environmentId: EnvironmentId,
     attachmentId: string,
   ) => void;
+  setFileTranscript: (fileId: string, transcript: string) => void;
   markFileUploadMissing: (
     threadRef: ComposerThreadTarget,
     fileId: string,
@@ -2616,6 +2619,7 @@ export function partializeComposerDraftStoreState(
               mimeType: file.mimeType,
               sizeBytes: file.sizeBytes,
               ...(file.source ? { source: file.source } : {}),
+              ...(file.transcript ? { transcript: file.transcript } : {}),
               ...(file.uploadedAttachmentId && file.uploadEnvironmentId
                 ? {
                     attachmentId: file.uploadedAttachmentId,
@@ -2944,6 +2948,7 @@ function toHydratedThreadDraft(
       sizeBytes: file.sizeBytes,
       file: null,
       ...(file.source ? { source: file.source } : {}),
+      ...(file.transcript ? { transcript: file.transcript } : {}),
       ...(file.attachmentId !== undefined && file.environmentId !== undefined
         ? { uploadedAttachmentId: file.attachmentId, uploadEnvironmentId: file.environmentId }
         : {}),
@@ -4171,6 +4176,34 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                           uploadEnvironmentId: environmentId,
                         }
                       : entry,
+                  ),
+                },
+              },
+            };
+          });
+        },
+        setFileTranscript: (fileId, transcript) => {
+          const trimmed = transcript.trim();
+          if (trimmed.length === 0) return;
+          set((state) => {
+            let matchedKey: string | null = null;
+            for (const [threadKey, draft] of Object.entries(state.draftsByThreadKey)) {
+              const file = draft.files.find((entry) => entry.id === fileId);
+              if (file) {
+                if (file.transcript === trimmed) return state;
+                matchedKey = threadKey;
+                break;
+              }
+            }
+            if (matchedKey === null) return state;
+            const current = state.draftsByThreadKey[matchedKey]!;
+            return {
+              draftsByThreadKey: {
+                ...state.draftsByThreadKey,
+                [matchedKey]: {
+                  ...current,
+                  files: current.files.map((entry) =>
+                    entry.id === fileId ? { ...entry, transcript: trimmed } : entry,
                   ),
                 },
               },

@@ -378,6 +378,17 @@ export function SettingsVoiceRouteScreen() {
               disabled={!AsyncResult.isSuccess(preferences) || preferences.waiting}
               onValueChange={(rawAudioEnabled) => void savePreferences({ rawAudioEnabled })}
             />
+            {AsyncResult.isSuccess(preferences) && preferences.value.rawAudioEnabled === true ? (
+              <SettingsSwitchRow
+                label={gt`Transcribe raw audio`}
+                subtitle={gt`Transcribe recordings in the background for chat display, search, and thread titles. Raw audio is still sent to the model.`}
+                value={preferences.value.rawAudioTranscriptEnabled !== false}
+                disabled={preferences.waiting}
+                onValueChange={(rawAudioTranscriptEnabled) =>
+                  void savePreferences({ rawAudioTranscriptEnabled })
+                }
+              />
+            ) : null}
           </SettingsSection>
         ) : null}
         <SettingsSection>

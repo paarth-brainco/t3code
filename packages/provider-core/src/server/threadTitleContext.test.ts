@@ -37,6 +37,14 @@ describe("thread title context", () => {
     expect(formatThreadTitleContext([{ role: "user", text: "", attachments }]).message).toBe(
       `USER:\n[Attachments: ${VOICE_MESSAGE}, interview.wav]`,
     );
+
+    const transcribed = [
+      { ...file("recording-1734300000000.wav"), transcript: "Refactor the websocket reconnect" },
+      file("interview.wav"),
+    ];
+    expect(
+      formatThreadTitleContext([{ role: "user", text: "", attachments: transcribed }]).message,
+    ).toBe("USER:\nRefactor the websocket reconnect\n[Attachments: interview.wav]");
   });
 
   it("keeps a user's scope change despite long assistant output", () => {

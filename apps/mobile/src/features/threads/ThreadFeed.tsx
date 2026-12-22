@@ -377,7 +377,13 @@ import { useEnvironmentQuery } from "../../state/query";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { serverEnvironment } from "../../state/server";
 import { useModelMentions } from "../../state/model-mentions";
-import { voiceMessageDuration } from "@t3tools/shared/speech";
+import {
+  formatVoiceDuration,
+  voiceAttachmentTranscript,
+  voiceMessageDuration,
+} from "@t3tools/shared/speech";
+import { userMessageCopyTextWithVoiceTranscripts } from "@t3tools/client-runtime/user-message";
+import { useIsAnyMobileRawAudioTranscribing } from "../voice-input/rawAudioTranscriptCoordinator";
 import { composerDocumentAttachmentRecord } from "../../lib/composerContext";
 import * as Option from "effect/Option";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -930,6 +936,7 @@ function MessageAttachmentFile(props: {
           name: attachment.name,
           mimeType: attachment.mimeType,
           sizeBytes: String(attachment.sizeBytes),
+          ...(attachment.transcript ? { transcript: attachment.transcript } : {}),
         });
   const inlineKind = inlineFilePreviewKind(attachment);
   if (inlineKind) {
@@ -1296,6 +1303,91 @@ function MessageAttachmentList(props: {
     ) : (
       <MessageAttachmentUnknown key={attachment.id} name={attachment.name} />
     ),
+  );
+}
+
+function MobileVoiceTranscribingStatus(props: {
+  readonly ids: ReadonlyArray<string>;
+  readonly messageId: string;
+  readonly label: string;
+}) {
+  const transcribing = useIsAnyMobileRawAudioTranscribing(props.ids, props.messageId);
+  if (!transcribing) return null;
+  return (
+    <Text className="mt-1 pr-1 font-t3-medium text-2xs text-foreground-secondary">
+      {props.label}
+    </Text>
+  );
+}
+
+type MobileTranscribedVoiceAudioItem = {
+  readonly id: string;
+  readonly duration: number | null;
+  readonly renderAudio: () => ReactNode;
+};
+
+function MobileTranscribedVoiceFooter(props: {
+  readonly items: ReadonlyArray<MobileTranscribedVoiceAudioItem>;
+  readonly iconColor: ColorValue | undefined;
+  readonly renderFooter: (chips: ReactNode) => ReactNode;
+}) {
+  const gt = useGT();
+  const [expandedIds, setExpandedIds] = useState<ReadonlyArray<string>>([]);
+  const toggle = (id: string) => {
+    setExpandedIds((current) =>
+      current.includes(id) ? current.filter((item) => item !== id) : [...current, id],
+    );
+  };
+  const expandedItems = props.items.filter((item) => expandedIds.includes(item.id));
+  const collapsedItems = props.items.filter((item) => !expandedIds.includes(item.id));
+
+  return (
+    <>
+      {expandedItems.length > 0 ? (
+        <View className="mt-1.5 items-end gap-1.5">
+          {expandedItems.map((item) => (
+            <View key={item.id} className="flex-row items-center justify-end gap-1.5">
+              {item.renderAudio()}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={gt`Hide original audio`}
+                hitSlop={8}
+                onPress={() => toggle(item.id)}
+                className="size-7 items-center justify-center rounded-full border border-border/70 bg-surface"
+              >
+                <SymbolView name="xmark" size={11} tintColor={props.iconColor} />
+              </Pressable>
+            </View>
+          ))}
+        </View>
+      ) : null}
+      {props.renderFooter(
+        collapsedItems.length > 0 ? (
+          <View className="flex-row flex-wrap items-center justify-end gap-1">
+            {collapsedItems.map((item) => {
+              const durationLabel =
+                item.duration !== null ? formatVoiceDuration(item.duration) : null;
+              return (
+                <Pressable
+                  key={item.id}
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: false }}
+                  accessibilityLabel={gt`Play original audio`}
+                  hitSlop={6}
+                  onPress={() => toggle(item.id)}
+                  className="flex-row items-center gap-1 rounded-full bg-subtle px-2 py-0.5 active:opacity-70"
+                >
+                  <SymbolView name="waveform" size={11} tintColor={props.iconColor} />
+                  <Text className="font-t3-medium text-2xs tabular-nums text-foreground-secondary">
+                    {durationLabel ? gt`Audio · ${{ duration: durationLabel }}` : gt`Audio`}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        ) : null,
+      )}
+    </>
   );
 }
 
@@ -2819,16 +2911,160 @@ function renderFeedEntry(
             context: message.context,
           })
         : null;
+      const transcribedVisibleVoice = visibleAttachments.flatMap((attachment) => {
+        if (!isFileAttachment(attachment)) return [];
+        const transcript = voiceAttachmentTranscript(attachment);
+        return transcript === null ? [] : [{ attachment, transcript }];
+      });
+      const transcribedPendingVoice = pendingBubbleAttachments.flatMap((attachment) => {
+        if (attachment.type !== "file") return [];
+        const transcript = voiceAttachmentTranscript(attachment);
+        return transcript === null ? [] : [{ attachment, transcript }];
+      });
+      const untranscribedVisibleAttachments = visibleAttachments.filter(
+        (attachment) =>
+          !isFileAttachment(attachment) || voiceAttachmentTranscript(attachment) === null,
+      );
+      const untranscribedPendingAttachments = pendingBubbleAttachments.filter(
+        (attachment) =>
+          attachment.type !== "file" || voiceAttachmentTranscript(attachment) === null,
+      );
+      const untranscribedVoiceIds = [
+        ...untranscribedVisibleAttachments.flatMap((attachment) =>
+          isFileAttachment(attachment) && voiceMessageDuration(attachment) !== null
+            ? [attachment.id]
+            : [],
+        ),
+        ...untranscribedPendingAttachments.flatMap((attachment) =>
+          attachment.type === "file" && voiceMessageDuration(attachment) !== null
+            ? [attachment.id]
+            : [],
+        ),
+      ];
+      const hasTranscribedVoice =
+        transcribedVisibleVoice.length + transcribedPendingVoice.length > 0;
       const voiceOnly =
         standaloneMedia &&
+        !hasTranscribedVoice &&
         !renderedText.trim() &&
-        visibleAttachments.every((attachment) => voiceMessageDuration(attachment) !== null) &&
-        pendingBubbleAttachments.every((attachment) => voiceMessageDuration(attachment) !== null);
+        untranscribedVisibleAttachments.every(
+          (attachment) => voiceMessageDuration(attachment) !== null,
+        ) &&
+        untranscribedPendingAttachments.every(
+          (attachment) => voiceMessageDuration(attachment) !== null,
+        );
       const hasBubble =
         fileCards === null &&
         (foldRowId !== null ||
           renderedText.trim().length > 0 ||
           visibleAttachments.length + pendingBubbleAttachments.length > 0);
+      const copyableText = userMessageCopyTextWithVoiceTranscripts(
+        renderedText,
+        attachments.length > 0 ? attachments : pendingAttachments,
+      );
+      const transcribedVoiceAudioItems: ReadonlyArray<MobileTranscribedVoiceAudioItem> =
+        hasBubble && bubbleBodyVisible
+          ? [
+              ...transcribedPendingVoice.map(({ attachment }) => ({
+                id: attachment.id,
+                duration: voiceMessageDuration(attachment),
+                renderAudio: () => (
+                  <ThreadInlineFilePreview
+                    source={{ kind: "document", attachment }}
+                    voiceDuration={voiceMessageDuration(attachment)}
+                    onPlaybackStart={props.onPlaybackStart}
+                  />
+                ),
+              })),
+              ...transcribedVisibleVoice.map(({ attachment }) => ({
+                id: attachment.id,
+                duration: voiceMessageDuration(attachment),
+                renderAudio: () => (
+                  <MessageAttachmentFile
+                    environmentId={props.environmentId}
+                    attachment={attachment}
+                    onPressPreview={props.onPressPreview}
+                    onPlaybackStart={props.onPlaybackStart}
+                  />
+                ),
+              })),
+            ]
+          : [];
+      const renderUserMessageFooter = (voiceChips: ReactNode) => (
+        <View className="mt-1 flex-row flex-wrap items-center justify-end gap-1.5 pr-0.5">
+          {foldRowId !== null && senderRef ? (
+            <OpenSenderThreadButton
+              environmentId={senderRef.environmentId}
+              senderThreadId={senderRef.threadId}
+              linked={message.linkedSender !== undefined}
+            />
+          ) : null}
+          {intentBadge ? (
+            <View
+              accessible
+              accessibilityLabel={intentBadge.accessibilityLabel}
+              className="flex-row items-center gap-1"
+            >
+              <SymbolView name="arrow.uturn.forward" size={12} tintColor={iconSubtleColor} />
+              <Text className="font-t3-medium text-xs text-foreground-secondary">
+                {intentBadge.label}
+              </Text>
+            </View>
+          ) : null}
+          {intentBadge ? (
+            <Text
+              accessible={false}
+              accessibilityElementsHidden
+              importantForAccessibility="no"
+              className="font-t3-medium text-xs text-foreground-secondary"
+            >
+              ·
+            </Text>
+          ) : null}
+          <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
+            {entry.pendingMessage && !entry.acknowledged && entry.id !== props.pendingFoldMessageId
+              ? m(msg({ context: "message not yet sent" })`Pending`)
+              : props.formatMessageTime(message.createdAt)}
+          </Text>
+          {voiceChips}
+          {props.onEditPendingMessage !== null &&
+          entry.pendingMessage &&
+          !entry.acknowledged &&
+          !entry.pendingMessage.creation &&
+          entry.pendingMessage.messageId !== props.dispatchingMessageId ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={m(msg("Edit pending message"))}
+              hitSlop={8}
+              className="size-7 items-center justify-center"
+              onPress={() => {
+                if (entry.pendingMessage && props.onEditPendingMessage) {
+                  props.onEditPendingMessage(entry.pendingMessage);
+                }
+              }}
+            >
+              <SymbolView name="pencil" size={14} tintColor={iconSubtleColor} />
+            </Pressable>
+          ) : null}
+          {copyableText.trim().length > 0 ? (
+            <UserMessageCopyButton
+              text={copyableText}
+              onBeforeCopy={props.onCancelPendingWorkRowCopy}
+              onCopy={
+                message.context && presentation.attribution !== "guest" && !hasTranscribedVoice
+                  ? () =>
+                      writeComposerContextClipboard(message.text, {
+                        version: 1,
+                        source: { environmentId: props.environmentId, messageId: message.id },
+                        records: message.context!.records,
+                      })
+                  : undefined
+              }
+              tintColor={iconSubtleColor}
+            />
+          ) : null}
+        </View>
+      );
       return (
         <Animated.View
           // A prompt sits close to its own response; the answer's margin separates turns.
@@ -2926,7 +3162,7 @@ function renderFeedEntry(
                     voiceOnly ? "gap-2" : cn("gap-2 px-3.5 pb-2.5", foldRowId === null && "pt-2.5")
                   }
                 >
-                  {pendingBubbleAttachments.map((attachment) =>
+                  {untranscribedPendingAttachments.map((attachment) =>
                     attachment.type === "image" && attachment.uploadedAttachmentId ? (
                       <MessageAttachmentImage
                         key={attachment.id}
@@ -2971,11 +3207,11 @@ function renderFeedEntry(
                     ),
                   )}
                   {/* An empty container still takes a gap, which pads every attachment-free bubble. */}
-                  {visibleAttachments.length > 0 ? (
+                  {untranscribedVisibleAttachments.length > 0 ? (
                     <View
                       className={inlineAttachmentIds.size ? "flex-row flex-wrap gap-2" : "gap-2"}
                     >
-                      {visibleAttachments.map((attachment) => {
+                      {untranscribedVisibleAttachments.map((attachment) => {
                         return isImageAttachment(attachment) ? (
                           <MessageAttachmentImage
                             key={attachment.id}
@@ -3037,86 +3273,46 @@ function renderFeedEntry(
                       </CollapsibleUserMessageBody>
                     </MarkdownImageAvailableWidthContext>
                   ) : null}
+                  {transcribedPendingVoice.map(({ attachment, transcript }) => (
+                    <Text
+                      key={attachment.id}
+                      selectable
+                      className="font-t3 text-[15px] leading-[21px] text-user-bubble-foreground"
+                    >
+                      {transcript}
+                    </Text>
+                  ))}
+                  {transcribedVisibleVoice.map(({ attachment, transcript }) => (
+                    <Text
+                      key={attachment.id}
+                      selectable
+                      className="font-t3 text-[15px] leading-[21px] text-user-bubble-foreground"
+                    >
+                      {transcript}
+                    </Text>
+                  ))}
                 </View>
               ) : null}
             </View>
           ) : null}
+          {untranscribedVoiceIds.length > 0 ? (
+            <MobileVoiceTranscribingStatus
+              ids={untranscribedVoiceIds}
+              messageId={message.id}
+              label={m(msg("Transcribing…"))}
+            />
+          ) : null}
           {modelSwitchNote}
           {bubbleBodyVisible ? (
-            <View className="mt-1 flex-row items-center justify-end gap-1 pr-0.5">
-              {foldRowId !== null && senderRef ? (
-                <OpenSenderThreadButton
-                  environmentId={senderRef.environmentId}
-                  senderThreadId={senderRef.threadId}
-                  linked={message.linkedSender !== undefined}
-                />
-              ) : null}
-              {intentBadge ? (
-                <View
-                  accessible
-                  accessibilityLabel={intentBadge.accessibilityLabel}
-                  className="flex-row items-center gap-1"
-                >
-                  <SymbolView name="arrow.uturn.forward" size={12} tintColor={iconSubtleColor} />
-                  <Text className="font-t3-medium text-xs text-foreground-secondary">
-                    {intentBadge.label}
-                  </Text>
-                </View>
-              ) : null}
-              {intentBadge ? (
-                <Text
-                  accessible={false}
-                  accessibilityElementsHidden
-                  importantForAccessibility="no"
-                  className="font-t3-medium text-xs text-foreground-secondary"
-                >
-                  ·
-                </Text>
-              ) : null}
-              <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
-                {entry.pendingMessage &&
-                !entry.acknowledged &&
-                entry.id !== props.pendingFoldMessageId
-                  ? m(msg({ context: "message not yet sent" })`Pending`)
-                  : props.formatMessageTime(message.createdAt)}
-              </Text>
-              {props.onEditPendingMessage !== null &&
-              entry.pendingMessage &&
-              !entry.acknowledged &&
-              !entry.pendingMessage.creation &&
-              entry.pendingMessage.messageId !== props.dispatchingMessageId ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={m(msg("Edit pending message"))}
-                  hitSlop={8}
-                  className="size-7 items-center justify-center"
-                  onPress={() => {
-                    if (entry.pendingMessage && props.onEditPendingMessage) {
-                      props.onEditPendingMessage(entry.pendingMessage);
-                    }
-                  }}
-                >
-                  <SymbolView name="pencil" size={14} tintColor={iconSubtleColor} />
-                </Pressable>
-              ) : null}
-              {renderedText.trim().length > 0 ? (
-                <UserMessageCopyButton
-                  text={renderedText}
-                  onBeforeCopy={props.onCancelPendingWorkRowCopy}
-                  onCopy={
-                    message.context && presentation.attribution !== "guest"
-                      ? () =>
-                          writeComposerContextClipboard(message.text, {
-                            version: 1,
-                            source: { environmentId: props.environmentId, messageId: message.id },
-                            records: message.context!.records,
-                          })
-                      : undefined
-                  }
-                  tintColor={iconSubtleColor}
-                />
-              ) : null}
-            </View>
+            transcribedVoiceAudioItems.length > 0 ? (
+              <MobileTranscribedVoiceFooter
+                items={transcribedVoiceAudioItems}
+                iconColor={iconSubtleColor}
+                renderFooter={renderUserMessageFooter}
+              />
+            ) : (
+              renderUserMessageFooter(null)
+            )
           ) : null}
         </Animated.View>
       );

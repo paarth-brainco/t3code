@@ -1422,6 +1422,7 @@ export const Composer = memo(function Composer(props: {
       ...props.threadRef,
       text: reviewComments.text,
       attachments: references,
+      localAttachmentIds: sending.map((attachment) => attachment.id),
       ...(mergedRecords.length > 0 ? { context: { version: 1, records: mergedRecords } } : {}),
       ...(approvals.length > 0 ? { followUp: "steer" as const } : followUp ? { followUp } : {}),
       ...(controls ? { canSteer: controls.canSteer } : {}),

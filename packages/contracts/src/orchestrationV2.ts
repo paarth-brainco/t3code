@@ -51,7 +51,11 @@ import {
 } from "./baseSchemas.ts";
 import { AuthMcpClientAccess } from "./auth.ts";
 import { AssetImageDimensions } from "./assets.ts";
-import { ChatAttachment } from "./chatAttachment.ts";
+import {
+  CHAT_ATTACHMENT_TRANSCRIPT_MAX_CHARS,
+  ChatAttachment,
+  ChatAttachmentId,
+} from "./chatAttachment.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
@@ -4019,6 +4023,17 @@ export const OrchestrationV2Command = Schema.Union([
     text: Schema.String,
     // Replaces all attachments; absent preserves them for older clients editing text.
     attachments: Schema.optional(Schema.Array(ChatAttachment)),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("message.attachment.transcript.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    messageId: MessageId,
+    attachmentId: ChatAttachmentId,
+    attachmentIndex: Schema.optionalKey(NonNegativeInt),
+    transcript: TrimmedNonEmptyString.check(
+      Schema.isMaxLength(CHAT_ATTACHMENT_TRANSCRIPT_MAX_CHARS),
+    ),
   }),
   Schema.Struct({
     type: Schema.Literal("runtime-request.respond"),

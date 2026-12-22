@@ -47,6 +47,7 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { imageMimeType } from "@t3tools/shared/image";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
+import { mobileRawAudioTranscripts } from "../features/voice-input/rawAudioTranscriptCoordinator";
 import { videoMimeType } from "@t3tools/shared/video";
 import { DraftComposerAttachmentSchema } from "../lib/composer-image-schema";
 import {
@@ -1655,6 +1656,7 @@ export function replaceComposerDraftAttachments(
 }
 
 export function removeComposerDraftAttachment(draftKey: string, imageId: string): void {
+  mobileRawAudioTranscripts.cancel(imageId);
   const previousAttachments = getComposerDraftSnapshot(draftKey).attachments;
   updateComposerDrafts((current) => {
     const existing = normalizeDraft(current[draftKey]);
@@ -1711,6 +1713,40 @@ export function setComposerDraftAttachmentUpload(
   });
   if (previous) scheduleUnusedComposerAttachmentCleanup([previous]);
   return previous !== undefined;
+}
+
+export function setComposerDraftAttachmentTranscript(
+  attachmentId: string,
+  transcript: string,
+): void {
+  const trimmed = transcript.trim();
+  if (trimmed.length === 0) return;
+  updateComposerDrafts((current) => {
+    let matchedKey: string | null = null;
+    for (const [draftKey, draft] of Object.entries(current)) {
+      const existing = draft.attachments.find(
+        (candidate) => candidate.type === "file" && candidate.id === attachmentId,
+      );
+      if (existing && existing.type === "file") {
+        if (existing.transcript === trimmed) return current;
+        matchedKey = draftKey;
+        break;
+      }
+    }
+    if (matchedKey === null) return current;
+    const draft = current[matchedKey]!;
+    return {
+      ...current,
+      [matchedKey]: {
+        ...draft,
+        attachments: draft.attachments.map((candidate) =>
+          candidate.type === "file" && candidate.id === attachmentId
+            ? { ...candidate, transcript: trimmed }
+            : candidate,
+        ),
+      },
+    };
+  });
 }
 
 export function updateComposerDraftSettings(

@@ -1657,6 +1657,7 @@ export function optimisticMessageAttachments(
             ? { previewUrl: URL.createObjectURL(attachment.file) }
             : {}),
           ...(attachment.source ? { source: attachment.source } : {}),
+          ...(attachment.transcript ? { transcript: attachment.transcript } : {}),
         },
   );
 }

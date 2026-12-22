@@ -16,7 +16,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useEffect, useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
-import { ScrollView, ScrollViewContent, View } from "nitro-ui-renderer";
+import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { copyText, randomUUID, t3Platform } from "../../platform/native.ts";
@@ -192,6 +192,10 @@ function AttachmentContent(props: {
   const unavailable = asset._tag === "Failure" && !props.localAudioUrl;
   const viewer = attachmentViewer(attachment);
   const textual = viewer === "text" || viewer === "markdown" || viewer === "svg";
+  const audioTranscript =
+    "transcript" in attachment && typeof attachment.transcript === "string"
+      ? attachment.transcript.trim()
+      : "";
   const subtitle =
     attachment.sizeBytes > 0
       ? m(msg`Attachment · ${{ size: formatAttachmentSize(attachment.sizeBytes, m, locale) }}`)
@@ -251,7 +255,28 @@ function AttachmentContent(props: {
               media={{ name: attachment.name, mimeType: attachment.mimeType }}
             />
           ) : viewer === "audio" ? (
-            <AudioFilePreview url={props.localAudioUrl ?? url} />
+            audioTranscript.length > 0 ? (
+              <View layout={{ flex: 1 }}>
+                <View layout={{ flex: 1 }}>
+                  <AudioFilePreview url={props.localAudioUrl ?? url} />
+                </View>
+                <View layout={{ height: 1 }} style={{ background: theme.border }} />
+                <ScrollView layout={{ maxHeight: 220 }} style={{ background: theme.card }}>
+                  <ScrollViewContent
+                    layout={{ paddingHorizontal: 16, paddingVertical: 12, gap: 6 }}
+                  >
+                    <Text fontSize={11} fontWeight="semibold" color={theme.secondary}>
+                      {m(msg("Transcript"))}
+                    </Text>
+                    <Text fontSize={15} lineHeight={21} color={theme.foreground}>
+                      {audioTranscript}
+                    </Text>
+                  </ScrollViewContent>
+                </ScrollView>
+              </View>
+            ) : (
+              <AudioFilePreview url={props.localAudioUrl ?? url} />
+            )
           ) : viewer === "epub" ? (
             <EpubFilePreview url={url} name={attachment.name} />
           ) : viewer === "html" ? (

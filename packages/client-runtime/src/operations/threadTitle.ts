@@ -4,7 +4,7 @@ import type { ChatAttachment } from "@t3tools/contracts";
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
-import { voiceMessageDuration } from "@t3tools/shared/speech";
+import { voiceAttachmentTranscripts, voiceMessageDuration } from "@t3tools/shared/speech";
 import { truncate } from "@t3tools/shared/String";
 
 import { collectComposerModelMentions } from "../composerModelMentions.ts";
@@ -12,7 +12,9 @@ import { collectComposerModelMentions } from "../composerModelMentions.ts";
 export interface ThreadTitleSeedInput {
   readonly text: string;
   readonly attachments: ReadonlyArray<
-    Pick<ChatAttachment, "type" | "name" | "sizeBytes" | "mimeType">
+    Pick<ChatAttachment, "type" | "name" | "sizeBytes" | "mimeType"> & {
+      readonly transcript?: string | undefined;
+    }
   >;
   readonly fallbackLabels?: ReadonlyArray<string | null | undefined>;
 }
@@ -60,6 +62,12 @@ export function deriveThreadTitleSeed(input: ThreadTitleSeedInput, resolve: M = 
   const images = input.attachments.filter((attachment) => attachment.type === "image");
   if (images.length > 0) {
     return attachedImagesTitle(images.length, resolve);
+  }
+
+  const voiceTranscripts = voiceAttachmentTranscripts(input.attachments);
+  if (voiceTranscripts.length > 0) {
+    const spoken = normalizeTitleSeed(voiceTranscripts.join(" "));
+    if (spoken.length > 0) return truncate(spoken);
   }
 
   const first = input.attachments[0];

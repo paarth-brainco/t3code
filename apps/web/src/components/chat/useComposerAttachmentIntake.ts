@@ -180,8 +180,12 @@ export function useComposerAttachmentIntake(input: {
       readonly skipImageInlineChip?: boolean;
       readonly focus?: boolean;
     },
-  ): Promise<{ readonly inserted: boolean; readonly staged: number }> => {
-    const notStaged = { inserted: false, staged: 0 };
+  ): Promise<{
+    readonly inserted: boolean;
+    readonly staged: number;
+    readonly stagedFileIds: ReadonlyArray<string>;
+  }> => {
+    const notStaged = { inserted: false, staged: 0, stagedFileIds: [] };
     if (!activeThreadId || files.length === 0 || isRevertingCheckpointRef.current) return notStaged;
     if (
       pendingUserInputs.length > 0 &&
@@ -341,6 +345,7 @@ export function useComposerAttachmentIntake(input: {
     setThreadError(threadId, error);
     let insertedAny = false;
     let stagedCount = 0;
+    const stagedFileIds: string[] = [];
     const addFilesToDraft = (
       files: ComposerFileAttachment[],
       selection: { start: number; end: number } | undefined,
@@ -350,6 +355,7 @@ export function useComposerAttachmentIntake(input: {
       const storedIds = new Set(addedIds);
       const storedFiles = files.filter((file) => storedIds.has(file.id));
       stagedCount += committedIds.length;
+      stagedFileIds.push(...committedIds);
       if (storedFiles.length > 0) {
         insertedAny =
           insertAttachmentReferences(
@@ -472,7 +478,7 @@ export function useComposerAttachmentIntake(input: {
     };
     if (acceptedImages.length === 0) {
       await keepDistinctFiles(applyLocalPathFallbacks());
-      return { inserted: insertedAny, staged: stagedCount };
+      return { inserted: insertedAny, staged: stagedCount, stagedFileIds };
     }
 
     // The store drops a repeated image only after compressing it, so a likely repeat prepares
@@ -616,7 +622,7 @@ export function useComposerAttachmentIntake(input: {
       const serialized = await serializeComposerImages(storedImages, []);
       await draftStore.appendPersistedAttachments(movedThread, storedImages, serialized);
     }
-    return { inserted: insertedAny, staged: stagedCount };
+    return { inserted: insertedAny, staged: stagedCount, stagedFileIds };
   };
 
   const addComposerAttachments = async (

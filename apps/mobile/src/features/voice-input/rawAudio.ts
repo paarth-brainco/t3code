@@ -20,6 +20,7 @@ import {
 } from "../../lib/composerImages";
 import { startComposerDraftOperation } from "../../state/composerDraftOperations";
 import { appendComposerDraftAttachments } from "../../state/use-composer-drafts";
+import { startMobileRawAudioTranscript } from "./rawAudioTranscript";
 import { decodeRecording } from "./voiceDestination";
 
 export async function attachVoiceRecording(input: {
@@ -71,6 +72,10 @@ export async function attachVoiceRecording(input: {
         ),
       });
     }
+    startMobileRawAudioTranscript({
+      localAttachmentId: attachment.id,
+      sourceUri: input.uri,
+    });
   } catch (error) {
     if (isComposerFileValidationError(error)) {
       throw new VoiceTranscriptionError({ code: "transcription-failed", message: error.message });

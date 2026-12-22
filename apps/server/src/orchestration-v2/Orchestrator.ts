@@ -124,7 +124,7 @@ import {
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
-import { voiceMessageDuration } from "@t3tools/shared/speech";
+import { attachmentUuidFromId, voiceMessageDuration } from "@t3tools/shared/speech";
 import {
   backgroundWorkHoldsCompletion,
   backgroundWorkNeedsUserAction,
@@ -838,6 +838,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "queued-run.reorder":
     case "queued-run.cancel":
     case "queued-run.edit":
+    case "message.attachment.transcript.set":
     case "runtime-request.respond":
     case "runtime-request.delivery.fail":
     case "thread.user-input.dismiss":
@@ -4077,6 +4078,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   });
 
+  const isVoiceOnlyUserMessage = (
+    message: Pick<OrchestrationV2ConversationMessage, "text" | "attachments" | "context">,
+  ): boolean => {
+    if (
+      message.attachments.length === 0 ||
+      !message.attachments.every((attachment) => voiceMessageDuration(attachment) !== null)
+    )
+      return false;
+    // The composer puts an inline chip for each recording in the text; only those count as empty.
+    const voiceIds = new Set(message.attachments.map((attachment) => attachment.id));
+    const voiceChips = new Set(
+      (message.context?.records ?? []).flatMap((record) =>
+        record.kind === "file" && "attachmentId" in record && voiceIds.has(record.attachmentId)
+          ? [record.contextId]
+          : [],
+      ),
+    );
+    const prose = replaceComposerContextReferences(message.text, (reference) =>
+      reference.kind === "file" && voiceChips.has(reference.contextId) ? "" : reference.source,
+    ).trim();
+    return prose.length === 0 || isAttachmentOnlyBootstrapPrompt(prose);
+  };
+
   // The title model cannot hear a voice message, so a thread opened by one is named from metadata
   // alone. Once the first reply shows what was asked, title the thread again from the conversation.
   const retitleVoiceThread = Effect.fn("Orchestrator.retitleVoiceThread")(function* (
@@ -4093,24 +4117,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const message = messages[0];
     if (
       message === undefined ||
-      message.attachments.length === 0 ||
-      !message.attachments.every((attachment) => voiceMessageDuration(attachment) !== null)
-    )
-      return;
-    // The composer puts an inline chip for each recording in the text; only those count as empty.
-    const voiceIds = new Set(message.attachments.map((attachment) => attachment.id));
-    const voiceChips = new Set(
-      (message.context?.records ?? []).flatMap((record) =>
-        record.kind === "file" && "attachmentId" in record && voiceIds.has(record.attachmentId)
-          ? [record.contextId]
-          : [],
-      ),
-    );
-    const prose = replaceComposerContextReferences(message.text, (reference) =>
-      reference.kind === "file" && voiceChips.has(reference.contextId) ? "" : reference.source,
-    ).trim();
-    if (
-      (prose.length > 0 && !isAttachmentOnlyBootstrapPrompt(prose)) ||
+      !isVoiceOnlyUserMessage(message) ||
       // false: title generation settled the seed; a pending request: one is on its way.
       // Anything else was chosen by the user or a launch and stays.
       !(thread.titleRenamed === false || thread.titleRegeneration != null)
@@ -14775,6 +14782,115 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
   });
 
+  const dispatchMessageAttachmentTranscriptSet = Effect.fn(
+    "Orchestrator.dispatchMessageAttachmentTranscriptSet",
+  )(function* (
+    command: Extract<
+      OrchestrationV2Command,
+      { readonly type: "message.attachment.transcript.set" }
+    >,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+  ) {
+    const projection = yield* loadProjectionForCommand(command, ["runs", "messages", "turnItems"], {
+      messageIds: [command.messageId],
+      turnItemTypes: ["user_message"],
+    });
+    const message = projection.messages.find(
+      (candidate) => candidate.id === command.messageId && candidate.role === "user",
+    );
+    if (message === undefined) return;
+    const targetUuid = attachmentUuidFromId(command.attachmentId);
+    let attachmentIndex = message.attachments.findIndex(
+      (attachment) =>
+        attachment.type === "file" &&
+        (attachment.id === command.attachmentId ||
+          (targetUuid !== null && attachmentUuidFromId(attachment.id) === targetUuid)),
+    );
+    if (attachmentIndex === -1 && command.attachmentIndex !== undefined) {
+      const candidate = message.attachments[command.attachmentIndex];
+      if (candidate?.type === "file" && voiceMessageDuration(candidate) !== null) {
+        attachmentIndex = command.attachmentIndex;
+      }
+    }
+    if (attachmentIndex === -1) return;
+    const existing = message.attachments[attachmentIndex]!;
+    if (
+      existing.type !== "file" ||
+      ("transcript" in existing && existing.transcript === command.transcript)
+    )
+      return;
+    const updatedAttachments = message.attachments.map((attachment, index) =>
+      index === attachmentIndex && attachment.type === "file"
+        ? { ...attachment, transcript: command.transcript }
+        : attachment,
+    );
+    const now = yield* DateTime.now;
+    const emitEvent = emit(events, command);
+    const run =
+      message.runId === null
+        ? undefined
+        : projection.runs.find((candidate) => candidate.id === message.runId);
+    const providerInstanceId = run?.providerInstanceId ?? projection.thread.providerInstanceId;
+    yield* emitEvent({
+      type: "message.updated",
+      threadId: command.threadId,
+      ...(message.runId === null ? {} : { runId: message.runId }),
+      ...(message.nodeId === null ? {} : { nodeId: message.nodeId }),
+      providerInstanceId,
+      occurredAt: now,
+      payload: {
+        ...message,
+        attachments: updatedAttachments,
+        updatedAt: now,
+      },
+    });
+    const turnItem = projection.turnItems.find(
+      (candidate) => candidate.type === "user_message" && candidate.messageId === message.id,
+    );
+    if (turnItem !== undefined && turnItem.type === "user_message") {
+      yield* emitEvent({
+        type: "turn-item.updated",
+        threadId: command.threadId,
+        ...(turnItem.runId === null ? {} : { runId: turnItem.runId }),
+        ...(turnItem.nodeId === null ? {} : { nodeId: turnItem.nodeId }),
+        providerInstanceId,
+        occurredAt: now,
+        payload: {
+          ...turnItem,
+          attachments: updatedAttachments,
+          updatedAt: now,
+        },
+      });
+    }
+    const firstRun = projection.runs.find((candidate) => candidate.ordinal === 1);
+    if (
+      firstRun?.userMessageId === message.id &&
+      isVoiceOnlyUserMessage(message) &&
+      (projection.thread.titleRenamed !== true || projection.thread.titleRegeneration != null)
+    ) {
+      const effect = pendingThreadTitleGenerationEffect(
+        command.commandId,
+        command.threadId,
+        firstRun.status === "completed"
+          ? { type: "regenerate" }
+          : { type: "initial", messageId: message.id },
+      );
+      yield* emitEvent({
+        type: "thread.metadata-updated",
+        threadId: command.threadId,
+        providerInstanceId: projection.thread.providerInstanceId,
+        occurredAt: now,
+        payload: {
+          ...projection.thread,
+          titleRegeneration: { requestId: command.commandId, startedAt: now },
+          updatedAt: now,
+        },
+      });
+      yield* Ref.update(effects, (existingEffects) => [...existingEffects, effect]);
+    }
+  });
+
   const subagentCount = (threadId: ThreadId) =>
     projectionStore
       .getSubagentCount(threadId)
@@ -19220,6 +19336,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "queued-run.edit":
         yield* dispatchQueuedRunEdit(command, events, effects);
+        break;
+      case "message.attachment.transcript.set":
+        yield* dispatchMessageAttachmentTranscriptSet(command, events, effects);
         break;
       case "run.output.submit":
         yield* dispatchRunOutputSubmit(command, events);

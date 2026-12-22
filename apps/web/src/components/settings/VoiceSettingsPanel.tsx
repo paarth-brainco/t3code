@@ -84,6 +84,7 @@ import {
   chooseTranscriptCleanup,
   useCleanupGrant,
   useRawAudioChoice,
+  useRawAudioTranscriptChoice,
 } from "../../speech/voiceConsent";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { runEnvironmentSpeech } from "../../speech/runEnvironmentSpeech";
@@ -1429,6 +1430,7 @@ function TranscriptionTest(props: {
 
 export function VoiceSettingsPanel() {
   const [rawAudio, setRawAudio] = useRawAudioChoice();
+  const [rawAudioTranscript, setRawAudioTranscript] = useRawAudioTranscriptChoice();
   const messages = useMessages();
   const setting = useSearchableSetting();
   const gt = useGT();
@@ -1858,6 +1860,21 @@ export function VoiceSettingsPanel() {
             />
           }
         />
+        {rawAudio === true ? (
+          <SettingsRow
+            {...setting("voice-raw-audio-transcript")}
+            devicePreference
+            className="ps-4"
+            description={gt`Transcribe recordings in the background for chat display, search, and thread titles. Raw audio is still sent to the model.`}
+            control={
+              <Switch
+                aria-label={gt`Transcribe raw audio`}
+                checked={rawAudioTranscript}
+                onCheckedChange={setRawAudioTranscript}
+              />
+            }
+          />
+        ) : null}
         <AdvancedSettings targetIds={advancedTargetIds} keepsState>
           <AdvancedGroup id="voice-input" title={gt`Microphone`}>
             <SettingsRow

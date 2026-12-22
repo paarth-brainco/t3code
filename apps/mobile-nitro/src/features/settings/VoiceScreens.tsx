@@ -716,6 +716,10 @@ export function VoiceScreen() {
   const m = useMessages();
   const dictationEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.dictationEnabled);
   const rawAudioEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.rawAudioEnabled);
+  const rawAudioTranscriptEnabled = useAtomValue(
+    preferencesAtom,
+    (prefs) => prefs.rawAudioTranscriptEnabled,
+  );
   const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const { presentations, grant, grantEnvironment } = useGrantEnvironment();
@@ -725,14 +729,22 @@ export function VoiceScreen() {
   const grantEnvironmentId = grantEnvironment?.entry.target.environmentId ?? null;
   const grantLabel = grantEnvironment?.entry.target.label ?? "";
 
-  async function saveToggle(key: "dictationEnabled" | "rawAudioEnabled", value: boolean) {
+  async function saveToggle(
+    key: "dictationEnabled" | "rawAudioEnabled" | "rawAudioTranscriptEnabled",
+    value: boolean,
+  ) {
     try {
       await savePreferences({ [key]: value });
     } catch {
       if (readPreferences()[key] !== value) return;
       const retry = await confirmAlert({
         title: m(msg("Could not save settings")),
-        message: key === "dictationEnabled" ? m(msg("Enable dictation")) : m(msg("Raw audio")),
+        message:
+          key === "dictationEnabled"
+            ? m(msg("Enable dictation"))
+            : key === "rawAudioEnabled"
+              ? m(msg("Raw audio"))
+              : m(msg("Transcribe raw audio")),
         confirmTitle: m(msg("Retry")),
       });
       if (retry && readPreferences()[key] === value) void saveToggle(key, value);
@@ -867,6 +879,19 @@ export function VoiceScreen() {
           disabled={!preferencesLoaded}
           onChange={(value) => void saveToggle("rawAudioEnabled", value)}
         />
+        {rawAudioEnabled === true ? (
+          <ToggleRow
+            title={m(msg("Transcribe raw audio"))}
+            description={m(
+              msg(
+                "Transcribe recordings in the background for chat display, search, and thread titles. Raw audio is still sent to the model.",
+              ),
+            )}
+            value={rawAudioTranscriptEnabled}
+            disabled={!preferencesLoaded}
+            onChange={(value) => void saveToggle("rawAudioTranscriptEnabled", value)}
+          />
+        ) : null}
       </GroupedSection>
 
       <GroupedSection>

@@ -12,6 +12,7 @@ import {
 import {
   AuthOrchestrationOperateScope,
   type ChatAttachment,
+  ChatAttachmentId,
   CommandId,
   EnvironmentId,
   MessageId,
@@ -23,6 +24,8 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
+import { nitroRawAudioTranscripts } from "../features/voice/rawAudioTranscriptCoordinator.ts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -417,6 +420,27 @@ async function deliver(chat: QueuedNewChat) {
     );
     if (signal.aborted) return;
     if (result._tag === "Success") {
+      for (let index = 0; index < chat.attachments.length; index += 1) {
+        const localAttachment = chat.attachments[index];
+        const sentAttachment = uploaded.references[index];
+        if (
+          localAttachment !== undefined &&
+          sentAttachment?.type === "file" &&
+          voiceMessageDuration(sentAttachment) !== null
+        ) {
+          nitroRawAudioTranscripts.bindSent(
+            localAttachment.id,
+            {
+              environmentId: chat.environmentId,
+              threadId: chat.threadId,
+              messageId: chat.messageId,
+              attachmentId: ChatAttachmentId.make(sentAttachment.id),
+              attachmentIndex: index,
+            },
+            { alreadyHasTranscript: Boolean(sentAttachment.transcript) },
+          );
+        }
+      }
       await finish(chat, uploaded.references);
       return;
     }

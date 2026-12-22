@@ -525,7 +525,7 @@ export const messageHitsQuery = (
             messages.created_at AS "messageCreatedAt"
           FROM orchestration_v2_projection_messages AS messages
           INNER JOIN eligible ON eligible.thread_id = messages.thread_id
-          WHERE ${indexedMessageCondition(sql)}
+          WHERE ${indexedMessageCondition(sql, "messages", true)}
             -- A scan reads every message it passes, so it stops at the newest ones.
             AND messages.rowid > (
               SELECT coalesce(max(rowid), 0) FROM orchestration_v2_projection_messages
@@ -556,7 +556,7 @@ export const messageHitsQuery = (
             ON messages.rowid = fts_hits.rowid
           INNER JOIN eligible ON eligible.thread_id = messages.thread_id
           WHERE ${deferToEligible ? sql`CASE WHEN eligible.thread_id IS NOT NULL AND` : sql``}
-            ${nonPlaceholderMessageCondition(sql)}
+            ${nonPlaceholderMessageCondition(sql, "messages", true)}
         `
     }
       -- Answers to an agent's question show inside its question card, where

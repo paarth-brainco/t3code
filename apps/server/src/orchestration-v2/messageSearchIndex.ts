@@ -1,7 +1,12 @@
+import type { ChatAttachment } from "@t3tools/contracts";
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
-import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
+import {
+  ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+  isAttachmentOnlyBootstrapPrompt,
+} from "@t3tools/shared/composerContextReferences";
 import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
 import { INDEX_DROPPED_ACCENTS } from "@t3tools/shared/paletteSearch";
+import { voiceAttachmentTranscripts } from "@t3tools/shared/speech";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 
@@ -9,15 +14,19 @@ import type * as SqlClient from "effect/sql/SqlClient";
 const BOOTSTRAP_PREFIX_WHITESPACE =
   "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
 
-export const nonPlaceholderMessageCondition = (sql: SqlClient.SqlClient, row = "messages") =>
-  sql.literal(`
-  CASE
+export const nonPlaceholderMessageCondition = (
+  sql: SqlClient.SqlClient,
+  row = "messages",
+  allowSearchText = false,
+) =>
+  sql.literal(`(
+  ${allowSearchText ? `${row}.search_text IS NOT NULL OR ` : ""}CASE
     WHEN NOT json_valid(${row}.payload_json) THEN NULL
     WHEN substr(json_extract(${row}.payload_json, '$.text'), 1, 11) = 'Ultrathink:' COLLATE NOCASE
       THEN ltrim(substr(json_extract(${row}.payload_json, '$.text'), 12), '${BOOTSTRAP_PREFIX_WHITESPACE}')
     ELSE json_extract(${row}.payload_json, '$.text')
   END COLLATE BINARY <> '${ATTACHMENT_ONLY_BOOTSTRAP_PROMPT.replaceAll("'", "''")}'
-`);
+)`);
 
 const excludedThreadSql = (alias: string) => `
   ${alias}.deleted_at IS NOT NULL
@@ -56,7 +65,11 @@ export const searchableThreadCondition = (sql: SqlClient.SqlClient, alias = "thr
  * (subagents, remote delegates, side chats, workflow steps, departed moves, archived, deleted).
  * Migration triggers, backfill, rebuild and scans share this predicate; `row` may be `new`.
  */
-export const indexedMessageCondition = (sql: SqlClient.SqlClient, row = "messages") =>
+export const indexedMessageCondition = (
+  sql: SqlClient.SqlClient,
+  row = "messages",
+  allowSearchText = false,
+) =>
   sql`
   ${sql.literal(`
   ${row}.streaming = 0
@@ -74,7 +87,7 @@ export const indexedMessageCondition = (sql: SqlClient.SqlClient, row = "message
       AND (${excludedThreadSql("excluded_threads")})
   )
 `)}
-  AND ${nonPlaceholderMessageCondition(sql, row)}
+  AND ${nonPlaceholderMessageCondition(sql, row, allowSearchText)}
 `;
 
 // Curly apostrophes straight, as search folds a query, since iOS keyboards
@@ -258,6 +271,18 @@ const decodeSearchText = (text: string) => {
  */
 export const readableSearchText = (text: string) => decodeSearchText(text).stored;
 
+/** Searchable text for a message, including any voice recording transcripts. */
+export const readableMessageSearchText = (
+  text: string,
+  attachments: ReadonlyArray<ChatAttachment>,
+): string | null => {
+  const transcripts = voiceAttachmentTranscripts(attachments);
+  if (transcripts.length === 0) return readableSearchText(text);
+  const body = isAttachmentOnlyBootstrapPrompt(text) ? "" : plainSearchText(text).trim();
+  const combined = [body, ...transcripts].filter(Boolean).join("\n");
+  return combined.length > 0 ? combined : null;
+};
+
 /** A message's text as it reads, for thread search. */
 export const plainSearchText = (text: string) => decodeSearchText(text).plain;
 
@@ -290,18 +315,26 @@ export const unaccentedMessageSearchText = (sql: SqlClient.SqlClient) => {
 export const indexedMessageText = (sql: SqlClient.SqlClient, payload: string) =>
   sql.literal(foldApostrophes(`json_extract(${payload}, '$.text')`));
 
-// What the index stores: a message's readable text with apostrophes folded.
-// Migrations 69 and 74 create the triggers before migration 81 adds
-// search_text, and `t3 doctor` can rebuild a database that has not migrated,
-// so those fall back to the stored text.
-const indexedText = Effect.fn("MessageSearchIndex.indexedText")(function* (
+const hasSearchTextColumn = Effect.fn("MessageSearchIndex.hasSearchTextColumn")(function* (
   sql: SqlClient.SqlClient,
 ) {
   const column = yield* sql`
     SELECT 1 FROM pragma_table_info('orchestration_v2_projection_messages')
     WHERE name = 'search_text'
   `;
-  return column.length > 0
+  return column.length > 0;
+});
+
+// What the index stores: a message's readable text with apostrophes folded.
+// Migrations 69 and 74 create the triggers before migration 81 adds
+// search_text, and `t3 doctor` can rebuild a database that has not migrated,
+// so those fall back to the stored text.
+const indexedText = Effect.fn("MessageSearchIndex.indexedText")(function* (
+  sql: SqlClient.SqlClient,
+  hasSearchText?: boolean,
+) {
+  const present = hasSearchText ?? (yield* hasSearchTextColumn(sql));
+  return present
     ? (row: string) => foldedMessageSearchText(sql, row)
     : (row: string) => indexedMessageText(sql, `${row}.payload_json`);
 });
@@ -353,11 +386,12 @@ const dropMessageSearchTriggers = Effect.fn("MessageSearchIndex.dropTriggers")(f
 export const createMessageSearchTriggers = Effect.fn("MessageSearchIndex.createTriggers")(
   function* (sql: SqlClient.SqlClient) {
     yield* dropMessageSearchTriggers(sql);
-    const text = yield* indexedText(sql);
+    const hasSearchText = yield* hasSearchTextColumn(sql);
+    const text = yield* indexedText(sql, hasSearchText);
     yield* sql`
       CREATE TRIGGER orchestration_v2_message_search_insert
       AFTER INSERT ON orchestration_v2_projection_messages
-      WHEN ${indexedMessageCondition(sql, "new")}
+      WHEN ${indexedMessageCondition(sql, "new", hasSearchText)}
       BEGIN
         INSERT INTO orchestration_v2_message_search (rowid, text)
         SELECT new.rowid, ${text("new")}
@@ -384,7 +418,7 @@ export const createMessageSearchTriggers = Effect.fn("MessageSearchIndex.createT
         DELETE FROM orchestration_v2_message_search WHERE rowid = old.rowid AND old.streaming = 0;
         INSERT INTO orchestration_v2_message_search (rowid, text)
         SELECT new.rowid, ${text("new")}
-        WHERE ${indexedMessageCondition(sql, "new")}
+        WHERE ${indexedMessageCondition(sql, "new", hasSearchText)}
           AND json_extract(new.payload_json, '$.text') IS NOT NULL;
       END
     `;
@@ -429,7 +463,7 @@ export const createMessageSearchTriggers = Effect.fn("MessageSearchIndex.createT
         SELECT messages.rowid, ${text("messages")}
         FROM orchestration_v2_projection_messages AS messages
         WHERE messages.thread_id = new.thread_id
-          AND ${indexedMessageCondition(sql, "messages")}
+          AND ${indexedMessageCondition(sql, "messages", hasSearchText)}
           AND json_extract(messages.payload_json, '$.text') IS NOT NULL;
       END
     `;
@@ -445,6 +479,7 @@ const hasTable = (sql: SqlClient.SqlClient, name: string) =>
  */
 export const createMessageCjkSearchTriggers = Effect.fn("MessageSearchIndex.createCjkTriggers")(
   function* (sql: SqlClient.SqlClient) {
+    const hasSearchText = yield* hasSearchTextColumn(sql);
     yield* sql`DROP TRIGGER IF EXISTS orchestration_v2_message_cjk_search_insert`;
     yield* sql`DROP TRIGGER IF EXISTS orchestration_v2_message_cjk_search_update`;
     yield* sql`DROP TRIGGER IF EXISTS orchestration_v2_message_cjk_search_delete`;
@@ -453,7 +488,7 @@ export const createMessageCjkSearchTriggers = Effect.fn("MessageSearchIndex.crea
     yield* sql`
       CREATE TRIGGER orchestration_v2_message_cjk_search_insert
       AFTER INSERT ON orchestration_v2_projection_messages
-      WHEN new.cjk_bigrams IS NOT NULL AND ${indexedMessageCondition(sql, "new")}
+      WHEN new.cjk_bigrams IS NOT NULL AND ${indexedMessageCondition(sql, "new", hasSearchText)}
       BEGIN
         INSERT INTO orchestration_v2_message_cjk_search (rowid, text)
         VALUES (new.rowid, new.cjk_bigrams);
@@ -476,7 +511,7 @@ export const createMessageCjkSearchTriggers = Effect.fn("MessageSearchIndex.crea
         WHERE rowid = old.rowid AND old.cjk_bigrams IS NOT NULL;
         INSERT INTO orchestration_v2_message_cjk_search (rowid, text)
         SELECT new.rowid, new.cjk_bigrams
-        WHERE new.cjk_bigrams IS NOT NULL AND ${indexedMessageCondition(sql, "new")};
+        WHERE new.cjk_bigrams IS NOT NULL AND ${indexedMessageCondition(sql, "new", hasSearchText)};
       END
     `;
     yield* sql`
@@ -520,7 +555,7 @@ export const createMessageCjkSearchTriggers = Effect.fn("MessageSearchIndex.crea
         FROM orchestration_v2_projection_messages AS messages
         WHERE messages.thread_id = new.thread_id
           AND messages.cjk_bigrams IS NOT NULL
-          AND ${indexedMessageCondition(sql, "messages")};
+          AND ${indexedMessageCondition(sql, "messages", hasSearchText)};
       END
     `;
   },
@@ -547,8 +582,9 @@ export const recreateMessageSearchTriggers = Effect.fn("MessageSearchIndex.recre
 export const rebuildMessageSearch = Effect.fn("MessageSearchIndex.rebuild")(function* (
   sql: SqlClient.SqlClient,
 ) {
+  const hasSearchText = yield* hasSearchTextColumn(sql);
   const text = (yield* hasTable(sql, "orchestration_v2_message_search"))
-    ? yield* indexedText(sql)
+    ? yield* indexedText(sql, hasSearchText)
     : null;
   const hasCjkIndex = yield* hasTable(sql, "orchestration_v2_message_cjk_search");
   // One transaction: an interrupt between clear and refill would leave an
@@ -564,7 +600,7 @@ export const rebuildMessageSearch = Effect.fn("MessageSearchIndex.rebuild")(func
           INSERT INTO orchestration_v2_message_search (rowid, text)
           SELECT messages.rowid, ${text("messages")}
           FROM orchestration_v2_projection_messages AS messages
-          WHERE ${indexedMessageCondition(sql)}
+          WHERE ${indexedMessageCondition(sql, "messages", hasSearchText)}
             AND json_extract(messages.payload_json, '$.text') IS NOT NULL
         `;
       }
@@ -578,7 +614,7 @@ export const rebuildMessageSearch = Effect.fn("MessageSearchIndex.rebuild")(func
           SELECT messages.rowid, messages.cjk_bigrams
           FROM orchestration_v2_projection_messages AS messages
           WHERE messages.cjk_bigrams IS NOT NULL
-            AND ${indexedMessageCondition(sql)}
+            AND ${indexedMessageCondition(sql, "messages", hasSearchText)}
         `;
       }
     }),

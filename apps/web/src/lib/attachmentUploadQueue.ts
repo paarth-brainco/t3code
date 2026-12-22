@@ -40,6 +40,7 @@ import { attachmentEnvironment } from "../state/attachments";
 import { readEnvironmentScope, readPreparedConnection } from "../state/session";
 import type { AttachmentUploadState, ReadyAttachmentUpload } from "./attachmentUploadState";
 import { forgetVoiceRecording, readVoiceRecording } from "./voiceRecordingStore";
+import { webRawAudioTranscripts } from "../speech/rawAudioTranscriptCoordinator";
 
 const MAX_UPLOADS_PER_ENVIRONMENT = 3;
 const UPLOAD_STALL_TIMEOUT_MS = 5 * 60_000;
@@ -670,6 +671,7 @@ export function getUploadedAttachments(input: {
       mimeType: image.mimeType,
       sizeBytes: image.sizeBytes,
       ...(image.source ? { source: image.source } : {}),
+      ...(image.type === "file" && image.transcript ? { transcript: image.transcript } : {}),
     });
   }
   return attachments;
@@ -679,7 +681,10 @@ export function getUploadedAttachments(input: {
 export function releaseDraftAttachment(
   attachment: ComposerImageAttachment | ComposerFileAttachment,
 ): void {
-  if (attachment.type === "file") forgetVoiceRecording(attachment.name);
+  if (attachment.type === "file") {
+    forgetVoiceRecording(attachment.name);
+    webRawAudioTranscripts.cancel(attachment.id);
+  }
   if (
     attachment.type === "file" &&
     attachment.uploadedAttachmentId !== undefined &&

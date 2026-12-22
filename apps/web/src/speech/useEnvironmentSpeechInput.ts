@@ -50,9 +50,11 @@ import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
 import {
   bindAudioGrant,
   chooseAudioDestination,
+  readRawAudioTranscriptChoice,
   useAudioChoice,
   useRawAudioChoice,
 } from "./voiceConsent";
+import { startWebRawAudioTranscript } from "./rawAudioTranscript";
 import {
   IDLE_VOICE_STATE,
   presentVoiceOwner,
@@ -110,7 +112,9 @@ export type VoiceInputPersistentDraft = {
 type HookInput = {
   /** Model support gates starting a recording. The same draft can still finish it after a switch. */
   readonly acceptsAudio?: boolean;
-  readonly attachAudio?: ((wav: Uint8Array<ArrayBuffer>) => Promise<void>) | undefined;
+  readonly attachAudio?:
+    | ((wav: Uint8Array<ArrayBuffer>) => Promise<string | null | void>)
+    | undefined;
   /** The draft's own environment. Optional transcript cleanup runs there, never on the audio destination. */
   readonly environmentId: EnvironmentId;
   /** The draft's project: its vocabulary on that environment and its name become recognition hints. */
@@ -305,6 +309,13 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const latest = {
     input,
     cleanupPrepared,
+    destination: {
+      grantId,
+      prepared,
+      onDevice,
+      cloudProvider,
+      cloudModel,
+    },
     session,
     destinationSession,
     rawAudio,
@@ -438,7 +449,15 @@ export function useEnvironmentSpeechInput(input: HookInput) {
                 ...translatableMessage(msg("This draft is no longer available.")),
               });
             }
-            await current.attachAudio(encodeSpeechWav(samples));
+            const localAttachmentId = await current.attachAudio(encodeSpeechWav(samples));
+            if (typeof localAttachmentId === "string" && readRawAudioTranscriptChoice()) {
+              startWebRawAudioTranscript({
+                localAttachmentId,
+                samples,
+                destination: latestRef.current.destination,
+                context: readContext(),
+              });
+            }
           }
         : null,
       label: latestRef.current.input.label ?? null,

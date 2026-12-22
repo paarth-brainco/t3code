@@ -5,7 +5,12 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { voiceMessageDuration } from "@t3tools/shared/speech";
+import {
+  formatVoiceDuration,
+  voiceAttachmentTranscript,
+  voiceMessageDuration,
+} from "@t3tools/shared/speech";
+import { useIsAnyNitroRawAudioTranscribing } from "../voice/rawAudioTranscriptCoordinator.ts";
 import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
 import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
@@ -17,6 +22,7 @@ import {
   resolveUserMessageFileCards,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
+  userMessageCopyTextWithVoiceTranscripts,
   withoutVoiceReferences,
 } from "@t3tools/client-runtime/user-message";
 import {
@@ -75,15 +81,18 @@ import { Text, View } from "nitro-ui-renderer";
 import type { View as NativeView } from "nitro-ui-renderer/hybrids";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { useAppForeground } from "../../lib/screenState.ts";
 import { openScheduledTask } from "../../navigation/rootNavigation.ts";
 import { copyText, openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
+import { useAssetUrlState } from "../../state/assets.ts";
 import type { DraftAttachment } from "../../state/composerAttachments.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useScheduledTaskTitle } from "../../state/server.ts";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
+import { createAudioPlayer, type AudioPlayerStatus } from "../../ui/AudioPlayer.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -615,7 +624,9 @@ const AutomationMessage = memo(function AutomationMessage(props: {
     (reference) => reference.label || reference.kind,
   );
   // Copy takes the quoted text along; the bubble shows it as a chip instead.
-  const copied = citations.length > 0 ? assistantCitationsToPlainText(withoutRefs) : withoutRefs;
+  const baseCopied =
+    citations.length > 0 ? assistantCitationsToPlainText(withoutRefs) : withoutRefs;
+  const copied = userMessageCopyTextWithVoiceTranscripts(baseCopied, message.attachments ?? []);
   const shown = citations.length > 0 ? withoutAssistantCitations(withoutRefs) : withoutRefs;
   const text = shown.trim();
   const markdown = text.length > 0 ? userMessageMarkdown(body.text, shown) : null;
@@ -710,6 +721,140 @@ const AutomationMessage = memo(function AutomationMessage(props: {
   );
 });
 
+const INITIAL_INLINE_AUDIO_STATUS: AudioPlayerStatus = {
+  isLoaded: false,
+  playing: false,
+  currentTime: 0,
+  duration: 0,
+  didJustFinish: false,
+  error: "",
+};
+
+function NitroInlineVoicePlayer(props: {
+  readonly environmentId: EnvironmentId;
+  readonly attachment: ChatAttachment;
+  readonly onOpen: () => void;
+  readonly onClose: () => void;
+}) {
+  const theme = useTheme();
+  const foreground = useAppForeground();
+  const asset = useAssetUrlState(props.environmentId, {
+    _tag: "attachment",
+    attachmentId: props.attachment.id,
+    fileName: props.attachment.name,
+    mimeType: props.attachment.mimeType,
+    disposition: "inline",
+  });
+  const url = asset._tag === "Success" ? asset.url : null;
+  const failed = asset._tag === "Failure";
+  const playerRef = useRef<ReturnType<typeof createAudioPlayer> | null>(null);
+  const [status, setStatus] = useState<AudioPlayerStatus>(INITIAL_INLINE_AUDIO_STATUS);
+
+  useEffect(() => {
+    if (!url) return;
+    const player = createAudioPlayer();
+    playerRef.current = player;
+    player.setOnStatus((next) => setStatus(next));
+    player.load(url);
+    return () => {
+      player.setOnStatus(undefined);
+      player.pause();
+      player.release();
+      if (playerRef.current === player) playerRef.current = null;
+    };
+  }, [url]);
+
+  useEffect(() => {
+    if (!foreground) playerRef.current?.pause();
+  }, [foreground]);
+
+  const fallbackDuration = voiceMessageDuration(props.attachment) ?? 0;
+  const total = status.duration > 0 ? status.duration : fallbackDuration;
+  const elapsed = status.playing || status.currentTime > 0 ? status.currentTime : 0;
+  const remaining = Math.max(0, Math.round(total - elapsed));
+  const durationText = formatVoiceDuration(Math.max(1, remaining || Math.round(total)));
+
+  const togglePlay = () => {
+    if (failed) {
+      props.onOpen();
+      return;
+    }
+    const player = playerRef.current;
+    if (!player) return;
+    if (status.playing) {
+      player.pause();
+    } else {
+      if (status.didJustFinish || (status.duration > 0 && status.currentTime >= status.duration)) {
+        player.seek(0);
+      }
+      player.play();
+    }
+  };
+
+  return (
+    <View
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 8,
+        paddingLeft: 4,
+        paddingRight: 6,
+        paddingVertical: 4,
+        borderWidth: 1,
+      }}
+      style={{
+        background: theme.card,
+        borderColor: theme.border,
+        cornerRadius: 999,
+      }}
+    >
+      <Pressable
+        layout={{ width: 30, height: 30, alignItems: "center", justifyContent: "center" }}
+        style={{ background: theme.primary, cornerRadius: 15 }}
+        onPress={togglePlay}
+      >
+        <Icon
+          name={failed ? "exclamationmark.triangle" : status.playing ? "pause.fill" : "play.fill"}
+          size={13}
+          color={theme.primaryForeground}
+        />
+      </Pressable>
+      <View layout={{ flexDirection: "row", alignItems: "center" }}>
+        <Icon name="waveform" size={20} color={theme.foreground} />
+        <Icon name="waveform" size={20} color={theme.foreground} />
+        <Icon name="waveform" size={20} color={theme.foreground} />
+      </View>
+      <Pressable onPress={props.onOpen}>
+        <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
+          {durationText}
+        </Text>
+      </Pressable>
+      <Pressable
+        layout={{ width: 24, height: 24, alignItems: "center", justifyContent: "center" }}
+        style={{ background: theme.subtle, cornerRadius: 12 }}
+        onPress={props.onClose}
+      >
+        <Icon name="xmark" size={11} color={theme.secondary} />
+      </Pressable>
+    </View>
+  );
+}
+
+function NitroVoiceTranscribingStatus(props: {
+  readonly ids: ReadonlyArray<string>;
+  readonly messageId: string;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const transcribing = useIsAnyNitroRawAudioTranscribing(props.ids, props.messageId);
+  if (!transcribing) return null;
+  return (
+    <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
+      {m(msg("Transcribing…"))}
+    </Text>
+  );
+}
+
 const UserMessage = memo(function UserMessage(props: {
   readonly entry: Extract<TimelineRow["entry"], { type: "message" }>;
 }) {
@@ -722,6 +867,14 @@ const UserMessage = memo(function UserMessage(props: {
   // The column right of USER_OUTER_LAYOUT's 56 pt inset.
   const mediaWidth = Math.max(0, useTimelineEmbedWidth() - 40);
   const bubbleViews = useState(() => new Map<string, NativeView>())[0];
+  const [expandedVoiceAudioIds, setExpandedVoiceAudioIds] = useState<ReadonlyArray<string>>([]);
+  const toggleVoiceAudio = (attachmentId: string) => {
+    setExpandedVoiceAudioIds((current) =>
+      current.includes(attachmentId)
+        ? current.filter((id) => id !== attachmentId)
+        : [...current, attachmentId],
+    );
+  };
   const modelSwitch =
     message.projectedItem?.item.type === "user_message"
       ? message.projectedItem.item.modelSwitch
@@ -758,7 +911,9 @@ const UserMessage = memo(function UserMessage(props: {
     (reference) => reference.label || reference.kind,
   );
   // Copy takes the quoted text along; the bubble shows it as a chip instead.
-  const copied = citations.length > 0 ? assistantCitationsToPlainText(withoutRefs) : withoutRefs;
+  const baseCopied =
+    citations.length > 0 ? assistantCitationsToPlainText(withoutRefs) : withoutRefs;
+  const copied = userMessageCopyTextWithVoiceTranscripts(baseCopied, message.attachments ?? []);
   const shown = citations.length > 0 ? withoutAssistantCitations(withoutRefs) : withoutRefs;
   const text = shown.trim();
   // Null for text that markdown would draw the same, which keeps its plain text node.
@@ -782,14 +937,31 @@ const UserMessage = memo(function UserMessage(props: {
       : // A referenced file reads as a plain label in the text, so its card stays to open it.
         attachments.filter((attachment) => !(standaloneMedia && isMediaAttachment(attachment)));
   const recordings = props.entry.pendingRecordings ?? [];
+  const transcribedVoiceAttachments = bubbleAttachments.flatMap((attachment) => {
+    if (attachment.type !== "file") return [];
+    const transcript = voiceAttachmentTranscript(attachment);
+    return transcript === null ? [] : [{ attachment, transcript }];
+  });
+  const untranscribedBubbleAttachments = bubbleAttachments.filter(
+    (attachment) => attachment.type !== "file" || voiceAttachmentTranscript(attachment) === null,
+  );
+  const untranscribedVoiceIds = [
+    ...untranscribedBubbleAttachments.flatMap((attachment) =>
+      attachment.type === "file" && voiceMessageDuration(attachment) !== null
+        ? [attachment.id]
+        : [],
+    ),
+    ...recordings.map((recording) => recording.id),
+  ];
   const hasAttachments = recordings.length > 0 || bubbleAttachments.length > 0;
   const voiceOnly =
     standaloneMedia &&
+    transcribedVoiceAttachments.length === 0 &&
     !props.entry.pendingFileLabel &&
     !body.text.trim() &&
     body.quotes.length === 0 &&
     hasAttachments &&
-    bubbleAttachments.every((attachment) => voiceMessageDuration(attachment) !== null);
+    untranscribedBubbleAttachments.every((attachment) => voiceMessageDuration(attachment) !== null);
   return (
     <View>
       <View layout={USER_OUTER_LAYOUT}>
@@ -862,7 +1034,7 @@ const UserMessage = memo(function UserMessage(props: {
             <UserMessageBubbleContent
               threadRef={threadRef}
               citations={citations}
-              bubbleAttachments={bubbleAttachments}
+              bubbleAttachments={untranscribedBubbleAttachments}
               inlineAttachmentIds={inlineAttachmentIds}
               bubbleViews={bubbleViews}
               mediaWidth={mediaWidth}
@@ -872,7 +1044,43 @@ const UserMessage = memo(function UserMessage(props: {
               quotes={body.quotes}
               reply={message.projectedItem}
             />
+            {transcribedVoiceAttachments.map(({ attachment, transcript }) => (
+              <Text
+                key={attachment.id}
+                fontSize={16}
+                lineHeight={22}
+                color={theme.userBubbleForeground}
+              >
+                {transcript}
+              </Text>
+            ))}
           </View>
+        ) : null}
+        {fileCards === null &&
+        transcribedVoiceAttachments.some(({ attachment }) =>
+          expandedVoiceAudioIds.includes(attachment.id),
+        ) ? (
+          <View layout={{ alignItems: "flex-end", gap: 6 }}>
+            {transcribedVoiceAttachments
+              .filter(({ attachment }) => expandedVoiceAudioIds.includes(attachment.id))
+              .map(({ attachment }) => (
+                <NitroInlineVoicePlayer
+                  key={attachment.id}
+                  environmentId={threadRef.environmentId}
+                  attachment={attachment}
+                  onOpen={() =>
+                    navigation.push("ThreadAttachment", {
+                      ...threadRef,
+                      attachment,
+                    })
+                  }
+                  onClose={() => toggleVoiceAudio(attachment.id)}
+                />
+              ))}
+          </View>
+        ) : null}
+        {untranscribedVoiceIds.length > 0 ? (
+          <NitroVoiceTranscribingStatus ids={untranscribedVoiceIds} messageId={message.id} />
         ) : null}
         {modelSwitch ? (
           <ThreadModelSwitchNote
@@ -884,6 +1092,38 @@ const UserMessage = memo(function UserMessage(props: {
           <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
             {formatMessageTime(message.createdAt)}
           </Text>
+          {fileCards === null
+            ? transcribedVoiceAttachments
+                .filter(({ attachment }) => !expandedVoiceAudioIds.includes(attachment.id))
+                .map(({ attachment }) => {
+                  const duration = voiceMessageDuration(attachment);
+                  const durationLabel = duration !== null ? formatVoiceDuration(duration) : null;
+                  return (
+                    <Pressable
+                      key={attachment.id}
+                      layout={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 4,
+                        paddingHorizontal: 8,
+                        paddingVertical: 3,
+                      }}
+                      style={{
+                        background: theme.subtle,
+                        cornerRadius: 999,
+                      }}
+                      onPress={() => toggleVoiceAudio(attachment.id)}
+                    >
+                      <Icon name="waveform" size={11} color={theme.secondary} />
+                      <Text fontSize={11} fontWeight="medium" color={theme.secondary}>
+                        {durationLabel
+                          ? m(msg`Audio · ${{ duration: durationLabel }}`)
+                          : m(msg("Audio"))}
+                      </Text>
+                    </Pressable>
+                  );
+                })
+            : null}
           {copied.trim().length > 0 ? <CopyButton text={copied} /> : null}
         </View>
       </View>

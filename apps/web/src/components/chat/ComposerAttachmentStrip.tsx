@@ -638,6 +638,7 @@ export function ComposerFilePreviewDialog({
           name={file.name}
           mimeType={file.mimeType}
           sizeBytes={file.sizeBytes}
+          transcript={file.transcript}
           file={file.file}
           origin={gt({ context: "where an attachment comes from: the unsent message" })`Draft`}
           {...(file.uploadedAttachmentId && file.uploadEnvironmentId

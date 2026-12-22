@@ -34,6 +34,7 @@ import {
   createThread,
   deleteThread,
   editQueuedRun,
+  setMessageAttachmentTranscript,
   interruptThreadTurn,
   forkSideChat,
   forkThreadFromRun,
@@ -322,6 +323,10 @@ export function createThreadEnvironmentAtoms<R, E>(
       retryWorkspacePreparation,
     ),
     editQueuedRun: threadCommand("edit-queued-run", editQueuedRun),
+    setMessageAttachmentTranscript: threadCommand(
+      "set-message-attachment-transcript",
+      setMessageAttachmentTranscript,
+    ),
     // One page at a time per environment, so a burst of finished threads cannot crowd the socket.
     saveLatestPage: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:save-latest-page",
